@@ -240,7 +240,7 @@ export async function updateProject(
   projectId: string,
   input: { name?: string; repoUrl?: string | null; groupName?: string | null },
 ) {
-  await getProjectOrThrow(projectId);
+  const project = await getProjectOrThrow(projectId);
   const data: { name?: string; repoUrl?: string | null; groupName?: string | null } = {};
   if (input.name !== undefined) {
     if (input.name.trim().length === 0 || input.name.length > 200) {
@@ -248,7 +248,16 @@ export async function updateProject(
     }
     data.name = input.name;
   }
-  if (input.repoUrl !== undefined) data.repoUrl = normalizeRepoUrl(input.repoUrl);
+  if (input.repoUrl !== undefined) {
+    data.repoUrl = normalizeRepoUrl(input.repoUrl);
+    // La routine AI ha bisogno del repository: non si toglie finche' e' configurata.
+    if (!data.repoUrl && project.aiRoutineId) {
+      throw new ApiErrorException(
+        "VALIDATION_ERROR",
+        "Il progetto ha una routine AI configurata: rimuovi prima la routine, poi il repository",
+      );
+    }
+  }
   if (input.groupName !== undefined) {
     // Spazi multipli compattati: "Prodotto  X" e "Prodotto X" sono lo stesso gruppo.
     const group = (input.groupName ?? "").trim().replace(/\s+/g, " ");
