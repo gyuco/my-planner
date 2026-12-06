@@ -5179,7 +5179,16 @@ body.dnd-dragging * {
   gap: 0.45rem;
   cursor: pointer;
 }
-.ai-question-option input[type="radio"] { margin-top: 0.2rem; flex: none; }
+/* Annulla `.drawer label { flex-direction: column }` e `.drawer input { width:100% }`. */
+.drawer .ai-question-option { flex-direction: row; align-items: flex-start; gap: 0.45rem; }
+.drawer .ai-question-option input[type="radio"],
+.ai-question-option input[type="radio"] {
+  width: auto;
+  flex: none;
+  margin: 0.2rem 0 0;
+  padding: 0;
+  accent-color: var(--accent-500);
+}
 .ai-question-option-text { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; overflow-wrap: anywhere; }
 .ai-question-recommended {
   margin-left: 0.4rem;
