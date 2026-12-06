@@ -34,8 +34,11 @@ test.describe("T17 - gestione AI del task", () => {
     await expect(page.locator(".drawer")).toHaveCount(0);
     const section = modal.locator(".ai-section");
     await section.getByLabel("Handle with an AI model").check();
-    await section.getByRole("checkbox", { name: /Triage/ }).check();
-    await section.getByRole("checkbox", { name: /Reviewer/ }).check();
+    // Passi scelti con un preset: Analisi + review = triage e reviewer automatici, coder a un umano.
+    await section.getByLabel("Preset").selectOption("triage_review");
+    await expect(section.getByLabel("Triage mode")).toHaveValue("auto");
+    await expect(section.getByLabel("Coder mode")).toHaveValue("off");
+    await expect(section.getByLabel("Reviewer mode")).toHaveValue("auto");
     await section.getByRole("radio", { name: "On every status change" }).check();
     // Nota per l'agente: contatore aggiornato e inclusa nel salvataggio.
     const note = "Don't touch the payments module.\nUse library X.";
@@ -46,7 +49,13 @@ test.describe("T17 - gestione AI del task", () => {
     await expect(section.getByRole("button", { name: "Save AI handling" })).toBeDisabled();
 
     const saved = await getTask(task.id);
-    expect(saved.ai).toMatchObject({ enabled: true, steps: ["triage", "reviewer"], notify: "each", note });
+    expect(saved.ai).toMatchObject({
+      enabled: true,
+      steps: ["triage", "reviewer"],
+      pipeline: { triage: "auto", coder: "off", reviewer: "auto" },
+      notify: "each",
+      note,
+    });
 
     // Badge sulla card con il passo in attesa (il task e' in Draft -> Triage).
     await modal.getByRole("button", { name: "Close" }).click();
@@ -95,15 +104,29 @@ test.describe("T17 - gestione AI del task", () => {
     await selectProjectInSidebar(page, project.name);
     await expect(page.locator(".task-card", { hasText: "Ticket A" })).toBeVisible();
     await expect(page.locator(".column").nth(1).locator(".task-card", { hasText: "Ticket A" })).toBeVisible();
-    await expect(page.locator(".task-card", { hasText: "Ticket B" }).locator(".badge-ai-failed")).toBeVisible();
+    // Il passo fallito blocca il task dove si trova (Draft), con il motivo nel badge.
+    const cardB = page.locator(".task-card", { hasText: "Ticket B" });
+    await expect(cardB.locator(".badge-ai-blocked")).toBeVisible();
+    await expect(cardB.locator(".badge-ai-blocked")).toContainText("Blocked");
+    await expect(page.locator(".column").nth(0).locator(".task-card", { hasText: "Ticket B" })).toBeVisible();
 
-    // L'admin riprende il percorso dalla scheda.
-    await page.locator(".task-card", { hasText: "Ticket B" }).click();
+    // Nella scheda: motivo del blocco e azioni di sblocco.
+    await cardB.click();
     await page.locator(".drawer").getByRole("button", { name: "Manage AI" }).click();
     const section = page.locator(".task-ai-modal .ai-section");
     await expect(section).toContainText("Mancano i dettagli");
-    await section.getByRole("button", { name: "Resume" }).click();
-    await expect(section).toContainText("Pending step: Triage");
+    // Senza routine Triage configurata Rilancia non riparte: il task resta bloccato.
+    await section.getByRole("button", { name: "Relaunch" }).click();
+    await expect(section).toContainText("Mancano i dettagli");
+    expect((await getTask(b.id)).ai.blocked).toMatchObject({ step: "triage", cause: "ai_fail" });
+    // "Prendo io": sblocca, toglie il passo all'AI e assegna il task all'admin; il task resta in Draft.
+    await section.getByRole("button", { name: "I'll take it" }).click();
+    await expect(section).not.toContainText("Mancano i dettagli");
+    const taken = await getTask(b.id);
+    expect(taken.status).toBe("draft");
+    expect(taken.ai.blocked).toBeNull();
+    expect(taken.ai.pipeline.triage).toBe("off");
+    expect(taken.assigneeId).toBeTruthy();
   });
 
   test("guida AI: dalla sidebar e dalla scheda del task", async ({ page }) => {
