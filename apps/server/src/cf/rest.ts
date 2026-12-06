@@ -86,6 +86,7 @@ import {
   moveTaskInputSchema,
   sendBackTaskInputSchema,
   taskAiInputSchema,
+  aiRetryInputSchema,
   pushSubscriptionInputSchema,
   aiRoutineInputSchema,
   aiRoutineSessionInputSchema,
@@ -121,9 +122,11 @@ import {
   clearRoutineConfig,
   dispatchTask,
   listRoutineConfigs,
+  retryAiTask,
   setRoutineConfig,
   startInteractiveSession,
 } from "../services/aiRoutineService.js";
+import { takeOverAiTask } from "../services/aiService.js";
 
 /**
  * REST API su Hono (CF3/CF5/CF8): porting 1:1 delle route Fastify
@@ -485,6 +488,22 @@ export function buildRestApp() {
     assertAdmin(user);
     await assertTaskAccess(user, c.req.param("taskId"));
     return c.json(await dispatchTask(c.req.param("taskId"), { force: true }));
+  });
+
+  // Sblocco di un task AI bloccato (solo admin): Rilancia / Prendo io.
+  app.post("/tasks/:taskId/ai/retry", async (c) => {
+    const user = c.get("user");
+    assertAdmin(user);
+    await assertTaskAccess(user, c.req.param("taskId"));
+    const body = aiRetryInputSchema.parse(await c.req.json().catch(() => ({})));
+    return c.json(await retryAiTask(c.req.param("taskId"), body));
+  });
+
+  app.post("/tasks/:taskId/ai/take-over", async (c) => {
+    const user = c.get("user");
+    assertAdmin(user);
+    await assertTaskAccess(user, c.req.param("taskId"));
+    return c.json(await takeOverAiTask(c.req.param("taskId"), user.id, userActor(user)));
   });
 
   app.delete("/tasks/:taskId", async (c) => {

@@ -21,6 +21,7 @@ import { settingsRoutes } from "./routes/settings.js";
 import { pushRoutes } from "./routes/push.js";
 import { getAuthUser } from "./services/userService.js";
 import { MAX_UPLOAD_SIZE_BYTES } from "./services/attachmentService.js";
+import { expireStaleAiRuns } from "./services/aiService.js";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -106,11 +107,18 @@ app.register(settingsRoutes);
 app.register(pushRoutes);
 
 const port = Number(process.env.PORT ?? 3000);
+/** Ogni quanto il server controlla i passi AI scaduti. */
+const AI_EXPIRY_INTERVAL_MS = 5 * 60 * 1000;
 
 async function start() {
   initNodePrisma();
   await bootstrapUser(app);
   await app.listen({ port, host: "0.0.0.0" });
+  // Blocchi dei passi AI non rinnovati con ai_heartbeat: diventano task
+  // bloccati (lock_expired). Anche in modo pigro prima di coda, task e board.
+  setInterval(() => {
+    expireStaleAiRuns().catch((err) => app.log.error(err, "scadenza dei passi AI fallita"));
+  }, AI_EXPIRY_INTERVAL_MS).unref();
 }
 
 start().catch((err) => {

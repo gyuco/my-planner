@@ -66,5 +66,7 @@ STANDUP_RECIPIENT = "giuconcas@gmail.com"
 # 06:00 UTC = 08:00 Italia in ora legale (CEST, mar-ott); in ora solare (CET,
 # nov-mar) l'orario locale effettivo scala a 07:00 — Cloudflare valuta sempre
 # in UTC, va aggiustato manualmente se serve l'orario locale esatto tutto l'anno.
+# "*/5 * * * *": scadenza dei passi AI non rinnovati con ai_heartbeat (il task
+# diventa bloccato con causa lock_expired, nessun riavvio).
 [triggers]
-crons = ["0 6 * * *"]
+crons = ["0 6 * * *", "*/5 * * * *"]

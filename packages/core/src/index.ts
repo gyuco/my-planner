@@ -163,8 +163,12 @@ export interface AiRoutineSessionResult {
   sessionUrl: string | null;
 }
 
-/** Esito di una sessione AI del task (null finche' la sessione e' aperta). */
-export const AI_SESSION_OUTCOMES = ["completed", "rejected", "failed", "interactive"] as const;
+/**
+ * Esito di una sessione AI del task (null finche' la sessione e' aperta):
+ * `expired` = blocco scaduto senza chiusura, `cancelled` = passo revocato da
+ * uno spostamento umano.
+ */
+export const AI_SESSION_OUTCOMES = ["completed", "rejected", "failed", "interactive", "expired", "cancelled"] as const;
 export type AiSessionOutcome = (typeof AI_SESSION_OUTCOMES)[number];
 
 /** Voce dello storico degli avvii di un task (`ai.sessions`, piu' recenti prima). */
@@ -249,8 +253,49 @@ export const AI_STEP_TARGET: Record<AiStep, TaskStatusKey> = {
   reviewer: "done",
 };
 
-/** Un passo preso in carico da un agente scade dopo questo tempo (agente bloccato o caduto). */
+/**
+ * Colonna in cui vive il passo mentre e' in corso: il coder sposta il task da
+ * TODO a In progress con ai_start_step; triage e reviewer restano nella loro
+ * colonna.
+ */
+export const AI_STEP_RUN_STATUS: Record<AiStep, TaskStatusKey> = {
+  triage: "draft",
+  coder: "in_progress",
+  reviewer: "testing",
+};
+
+/**
+ * Un passo preso in carico da un agente dura questo tempo, rinnovabile con
+ * ai_heartbeat; se non viene rinnovato il task diventa bloccato
+ * (`lock_expired`), senza riavvii automatici.
+ */
 export const AI_RUN_TTL_MS = 60 * 60 * 1000;
+
+/** Cause del blocco di un task AI (il task resta nella colonna in cui si trova). */
+export const AI_BLOCK_CAUSES = ["ai_fail", "lock_expired", "max_rejects", "no_repo"] as const;
+export type AiBlockCause = (typeof AI_BLOCK_CAUSES)[number];
+
+/** Motivo del blocco `lock_expired`. */
+export const AI_LOCK_EXPIRED_REASON = "Sessione interrotta senza chiusura";
+/** Inizio del motivo del blocco `max_rejects`. */
+export const AI_MAX_REJECTS_REASON = "Troppi rifiuti: serve una decisione";
+
+/** Task AI bloccato (`ai.blocked`): decide un umano con Rilancia, Prendo io o spostandolo. */
+export interface AiBlock {
+  /** Passo bloccato, null se sconosciuto (blocchi precedenti al lotto B). */
+  step: AiStep | null;
+  cause: AiBlockCause;
+  reason: string;
+  at: string;
+  /** Sessione del passo bloccato (l'ultima di quel passo nello storico), se c'e'. */
+  sessionUrl: string | null;
+}
+
+/** Input di POST /tasks/:taskId/ai/retry (solo admin). */
+export interface AiRetryInput {
+  /** Nota per questo solo avvio (non sostituisce ai.note); vuota o omessa = si usa ai.note. */
+  note?: string | null;
+}
 
 /** Rimandi del reviewer dopo i quali il percorso AI si ferma e avvisa. */
 export const AI_MAX_REJECTS = 3;
@@ -278,6 +323,8 @@ export interface TaskAi {
   rejectCount?: number;
   /** Percorso fermato (ai_fail o troppi rimandi): nessun passo in attesa finche' non si riprende. */
   failure?: { at: string; reason: string } | null;
+  /** Task bloccato: passo, causa, motivo, data e sessione (stesso stato di `failure`, con i dettagli). */
+  blocked?: AiBlock | null;
   /** Branch del lavoro del coder AI (`claude/<taskId>`), se registrato. */
   branch?: string | null;
   /** Pull request del task, se registrata. */

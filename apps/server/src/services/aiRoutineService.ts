@@ -1,5 +1,6 @@
 import {
   AI_ROUTINE_STEPS,
+  AI_STEP_RUN_STATUS,
   AI_STEP_STATUS,
   AI_RUN_TTL_MS,
   ApiErrorException,
@@ -13,8 +14,9 @@ import {
 import { prisma } from "../lib/prisma.js";
 import { decryptSecret, encryptSecret } from "../lib/secretBox.js";
 import { runInBackground } from "../lib/email/provider.js";
-import { markAiStepFailed } from "./aiService.js";
-import { computeBlockedByOpenCount } from "./taskService.js";
+import { blockedStepOf, markAiStepFailed } from "./aiService.js";
+import { computeBlockedByOpenCount, normalizeAiNote } from "./taskService.js";
+import { publishBoardChange } from "../lib/realtime.js";
 import { ROUTINE_PROMPTS } from "./routinePrompts.js";
 import { SYSTEM_ACTOR, type RecordTaskEventInput } from "./notificationService.js";
 
@@ -203,16 +205,24 @@ async function loadTask(taskId: string) {
   });
 }
 
-/** Payload dell'avvio di un passo: "My Planner: <passo>." e il JSON del task. */
-export function buildStepPayload(task: TaskWithProject, step: AiStep): string {
+/**
+ * Payload dell'avvio di un passo: "My Planner: <passo>." e il JSON del task.
+ * `resume` true = rilancio di un task bloccato (Rilancia); `note` sostituisce
+ * per questo solo avvio la nota dell'admin (ai.note).
+ */
+export function buildStepPayload(
+  task: TaskWithProject,
+  step: AiStep,
+  options: { resume?: boolean; note?: string | null } = {},
+): string {
   return payloadText(`My Planner: ${step}.`, {
     projectId: task.projectId,
     projectName: task.project.name,
     taskId: task.id,
     step: step.toUpperCase(),
     attempt: task.aiRejectCount + 1,
-    resume: false,
-    note: task.aiNote ?? null,
+    resume: options.resume ?? false,
+    note: options.note ?? task.aiNote ?? null,
     branch: task.aiBranch ?? null,
     prUrl: task.aiPrUrl ?? null,
     repos: payloadRepos(task.project.repoUrl),
@@ -259,7 +269,7 @@ export async function dispatchTask(taskId: string, options: { force?: boolean } 
   }
 
   if (step !== "triage" && !task.project.repoUrl) {
-    await markAiStepFailed(task, step, NO_REPO_FAIL_REASON, SYSTEM_ACTOR);
+    await markAiStepFailed(task, step, NO_REPO_FAIL_REASON, SYSTEM_ACTOR, "no_repo");
     return result(step, NO_REPO_FAIL_REASON);
   }
 
@@ -269,6 +279,64 @@ export async function dispatchTask(taskId: string, options: { force?: boolean } 
   await prisma.aiSession.create({
     data: { taskId, projectId: task.projectId, step, sessionUrl: fired.sessionUrl, firedAt: fired.firedAt },
   });
+  return { fired: true, taskId, step, sessionUrl: fired.sessionUrl, reason: null };
+}
+
+/**
+ * "Rilancia" (solo admin, controllo nelle route): riavvia lo stesso passo del
+ * task bloccato, nella stessa colonna, con `resume: true` e la nota del
+ * rilancio (se data) al posto di ai.note per questo solo avvio. Per
+ * max_rejects riavvia il reviewer. Il blocco si azzera solo se l'avvio
+ * riesce: con la routine non configurata, senza repository o con un errore
+ * della routine il task resta bloccato.
+ */
+export async function retryAiTask(taskId: string, input: { note?: string | null } = {}): Promise<AiDispatchResult> {
+  const task = await loadTask(taskId);
+  if (!task) throw new ApiErrorException("NOT_FOUND", "Task non trovato");
+  if (!task.aiEnabled) throw new ApiErrorException("VALIDATION_ERROR", "Il task non e' gestito da AI");
+  if (!task.aiFailedAt) throw new ApiErrorException("VALIDATION_ERROR", "Il task non e' bloccato");
+  if (task.project.archived) throw new ApiErrorException("VALIDATION_ERROR", "Il progetto e' archiviato");
+  const note = normalizeAiNote(input.note);
+
+  const step = blockedStepOf(task);
+  if (!step || !normalizeAiSteps(task.aiSteps.split(",")).includes(step)) {
+    throw new ApiErrorException("VALIDATION_ERROR", "Nessun passo AI da rilanciare: sposta il task o usa Prendo io");
+  }
+  if (task.status !== AI_STEP_STATUS[step] && task.status !== AI_STEP_RUN_STATUS[step]) {
+    throw new ApiErrorException(
+      "VALIDATION_ERROR",
+      `Il task non e' piu' nella colonna del passo ${STEP_LABEL[step]}: spostalo o usa Prendo io`,
+    );
+  }
+  const routine = await prisma.aiRoutine.findUnique({ where: { step } });
+  if (!routine) {
+    throw new ApiErrorException("VALIDATION_ERROR", `Routine ${STEP_LABEL[step]} non configurata: configurala in Impostazioni > Routine AI`);
+  }
+  if (step !== "triage" && !task.project.repoUrl) throw new ApiErrorException("VALIDATION_ERROR", NO_REPO_FAIL_REASON);
+  if (step === "coder" && task.status === AI_STEP_STATUS.coder) {
+    const blocked = (await computeBlockedByOpenCount([taskId])).get(taskId) ?? 0;
+    if (blocked > 0) throw new ApiErrorException("DEPENDENCY_BLOCKED", `Task bloccato da ${blocked} task non completati`);
+  }
+
+  const fired = await fireRoutine(routine, buildStepPayload(task, step, { resume: true, note }));
+  if (!fired.ok) return { fired: false, taskId, step, sessionUrl: null, reason: fired.reason };
+
+  await prisma.task.update({
+    where: { id: taskId },
+    data: {
+      aiFailedAt: null,
+      aiFailReason: null,
+      aiFailStep: null,
+      aiFailCause: null,
+      aiRunStep: null,
+      aiRunStartedAt: null,
+      aiRunRevokedAt: null,
+    },
+  });
+  await prisma.aiSession.create({
+    data: { taskId, projectId: task.projectId, step, sessionUrl: fired.sessionUrl, firedAt: fired.firedAt },
+  });
+  publishBoardChange({ type: "board.changed", projectId: task.projectId, taskId, event: "ai.retried", actorType: "user" });
   return { fired: true, taskId, step, sessionUrl: fired.sessionUrl, reason: null };
 }
 
