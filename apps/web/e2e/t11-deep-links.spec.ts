@@ -81,14 +81,14 @@ test.describe("T11 - URL condivisibili (deep link)", () => {
 
     await loginViaUi(page);
     await page.goto(`/projects/${project.id}`);
-    await page.getByPlaceholder("Search by title or description...").fill("Alfa");
+    await page.getByPlaceholder("Describe the task you are looking for...").fill("Alfa");
     await expect(page).toHaveURL(/q=Alfa/);
     await expect(page.locator(".task-card", { hasText: "Alfa uno" })).toBeVisible();
     await expect(page.locator(".task-card", { hasText: "Beta due" })).toHaveCount(0);
 
     // Reload: i filtri tornano dall'URL.
     await page.reload();
-    await expect(page.getByPlaceholder("Search by title or description...")).toHaveValue("Alfa");
+    await expect(page.getByPlaceholder("Describe the task you are looking for...")).toHaveValue("Alfa");
     await expect(page.locator(".task-card", { hasText: "Beta due" })).toHaveCount(0);
 
     // Aprire un task non perde i filtri.
