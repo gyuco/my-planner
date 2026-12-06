@@ -130,7 +130,7 @@ export function AiRoutineSection({ project, onChanged }: { project: Project; onC
           />
         </label>
         <div className="drawer-list-actions">
-          <button type="submit" disabled={busy || !routineId.trim()}>
+          <button type="submit" disabled={busy || !routineId.trim() || !project.repoUrl}>
             {busy ? t.aiRoutine.saving : t.aiRoutine.save}
           </button>
           {config?.configured && (

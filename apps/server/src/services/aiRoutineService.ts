@@ -22,6 +22,8 @@ const FIRE_URL = (routineId: string) => `https://api.anthropic.com/v1/claude_cod
 const ROUTINE_ID_PATTERN = /^trig_[A-Za-z0-9]{8,64}$/;
 /** Un passo gia' avviato non viene riavviato prima di questo tempo (sessione caduta o mai partita). */
 export const DISPATCH_RETRY_MS = 30 * 60 * 1000;
+/** Errore quando si registra una routine su un progetto senza repository GitHub. */
+export const ROUTINE_NEEDS_REPO_MESSAGE = "Imposta prima il repository GitHub del progetto: serve alla routine";
 
 export interface RoutineConfigView {
   configured: boolean;
@@ -87,6 +89,10 @@ export async function getRoutineConfig(projectId: string): Promise<RoutineConfig
 /** Configura la routine. `token` facoltativo se ce n'e' gia' uno salvato (cambio solo dell'id). */
 export async function setRoutineConfig(projectId: string, input: { routineId: string; token?: string | null }) {
   const project = await getProject(projectId);
+  // Senza repository i passi coder e reviewer non possono lavorare: la routine non si registra.
+  if (!project.repoUrl) {
+    throw new ApiErrorException("VALIDATION_ERROR", ROUTINE_NEEDS_REPO_MESSAGE);
+  }
   const routineId = input.routineId.trim();
   if (!ROUTINE_ID_PATTERN.test(routineId)) {
     throw new ApiErrorException("VALIDATION_ERROR", "ID routine non valido: deve iniziare con trig_");
