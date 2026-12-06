@@ -19,7 +19,7 @@ import {
   createSubtasks,
 } from "../services/taskService.js";
 import { createAttachment, listAttachments, getAttachmentOrThrow, getAttachmentUrl } from "../services/attachmentService.js";
-import { askAiQuestions, completeAiStep, failAiStep, listAiQueue, rejectAiStep, startAiStep } from "../services/aiService.js";
+import { askAiQuestions, completeAiStep, failAiStep, heartbeatAiStep, listAiQueue, rejectAiStep, startAiStep } from "../services/aiService.js";
 import { aiWorkerInstructions } from "../services/aiInstructions.js";
 import { AI_STEPS } from "@my-planner/core";
 import {
@@ -474,12 +474,14 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
   // --- Gestione AI (passi triage / coder / reviewer) ----------------------
 
   const AI_WORKFLOW =
-    "Flusso dei task gestiti da AI: list_ai_tasks per la coda -> ai_start_step per prendere il task (blocco 60 min) -> " +
+    "Flusso dei task gestiti da AI: list_ai_tasks per la coda -> ai_start_step per prendere il task (blocco 60 min, " +
+    "rinnovabile con ai_heartbeat almeno ogni 20 minuti; il coder sposta il task da TODO a In progress) -> " +
     "lavoro (triage: analizza e arricchisci il task con update_task; coder: implementa nel repository del progetto sul branch " +
     "claude/<taskId> creato da origin/develop e apri una PR verso develop; reviewer: rivedi la PR in ai.branch / ai.prUrl) -> " +
     "ai_complete_step con il riepilogo (il coder passa anche branch e prUrl; il server sposta il task: " +
-    "triage Draft->TODO, coder TODO->Testing, reviewer Testing->Done), oppure ai_reject (solo reviewer: torna in TODO) " +
-    "o ai_fail se non riesci a completare. Non spostare i task AI con move_task. " +
+    "triage Draft->TODO, coder In progress->Testing, reviewer Testing->Done), oppure ai_reject (solo reviewer: torna in TODO, " +
+    "al terzo rimando resta in Testing bloccato) o ai_fail se non riesci a completare (il task resta bloccato dov'e'). " +
+    "Non spostare i task AI con move_task. " +
     "Se il task ha una nota dell'admin (note nella coda, ai.note nel task) leggila prima di iniziare e seguila in tutti i passi.";
 
   server.tool(
@@ -498,10 +500,15 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
 
   server.tool(
     "ai_start_step",
-    "Prende in carico il passo AI in attesa di taskId (blocco di 60 minuti: altri agenti non lo vedono in coda). " +
-      "step facoltativo: se indicato deve coincidere con il passo in attesa. Restituisce il task completo " +
-      "(ai.note = nota dell'admin per l'agente, se presente). " + AI_WORKFLOW,
-    { taskId: z.string(), step: z.enum(AI_STEPS).optional() },
+    "Prende in carico il passo AI in attesa di taskId (blocco di 60 minuti, rinnovabile con ai_heartbeat: altri agenti " +
+      "non lo vedono in coda). Per il coder il server sposta il task da TODO a In progress, dove resta fino alla " +
+      "chiusura del passo (non torna mai in TODO). step facoltativo (anche in maiuscolo, come nel payload della " +
+      "routine): se indicato deve coincidere con il passo in attesa. CONFLICT se il task e' bloccato o gia' in " +
+      "lavorazione. Restituisce il task completo (ai.note = nota dell'admin per l'agente, se presente). " + AI_WORKFLOW,
+    {
+      taskId: z.string(),
+      step: z.preprocess((v) => (typeof v === "string" ? v.toLowerCase() : v), z.enum(AI_STEPS)).optional(),
+    },
     async ({ taskId, step }) =>
       withErrors(async () => {
         await assertTaskInProject(taskId);
@@ -510,9 +517,24 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
   );
 
   server.tool(
+    "ai_heartbeat",
+    "Rinnova per altri 60 minuti il blocco del passo AI in corso su taskId (preso con ai_start_step). Chiamalo almeno " +
+      "ogni 20 minuti e prima dei comandi lunghi: un blocco non rinnovato scade e il task diventa bloccato " +
+      "(lock_expired). Risponde CONFLICT se non hai piu' il blocco (scaduto, revocato da uno spostamento umano, task " +
+      "bloccato): in quel caso fai push del lavoro e termina. Restituisce il task (ai.running).",
+    { taskId: z.string() },
+    async ({ taskId }) =>
+      withErrors(async () => {
+        await assertTaskInProject(taskId);
+        return heartbeatAiStep(taskId, MCP_ACTOR);
+      })
+  );
+
+  server.tool(
     "ai_complete_step",
     "Chiude con successo il passo AI di taskId: summary (markdown) diventa un commento e il server sposta il task alla " +
-      "colonna successiva (triage -> TODO, coder -> Testing, reviewer -> Done). Per il coder branch e prUrl sono " +
+      "colonna successiva (triage -> TODO, coder In progress -> Testing, reviewer -> Done). CONFLICT se il blocco e' " +
+      "scaduto, se il passo e' stato revocato da uno spostamento umano o se il task e' bloccato. Per il coder branch e prUrl sono " +
       "OBBLIGATORI: branch esattamente \"claude/<taskId>\", prUrl della pull request verso develop " +
       "(https://github.com/<owner>/<repo>/pull/<numero>); vengono salvati nel task (ai.branch, ai.prUrl). " +
       "Negli altri passi branch e prUrl sono ignorati.",
@@ -527,7 +549,7 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
   server.tool(
     "ai_reject",
     "Solo per il passo reviewer: rimanda taskId in TODO con il motivo (commento) cosi' il coder lo riprende. " +
-      "Dopo 3 rimandi il percorso AI si ferma e l'admin viene avvisato.",
+      "Al terzo rimando il task resta in Testing, bloccato (max_rejects), e l'admin viene avvisato.",
     { taskId: z.string(), reason: z.string().min(1) },
     async ({ taskId, reason }) =>
       withErrors(async () => {
@@ -538,8 +560,9 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
 
   server.tool(
     "ai_fail",
-    "Il passo AI di taskId non si puo' completare (informazioni mancanti, errore, task fuori portata): il task resta " +
-      "dov'e', il percorso AI si ferma e l'admin viene avvisato con il motivo. branch (\"claude/<taskId>\") e prUrl " +
+    "Il passo AI di taskId non si puo' completare (informazioni mancanti, errore, task fuori portata): il task non si " +
+      "sposta, resta bloccato nella colonna in cui si trova (Draft, In progress o Testing) finche' un umano non lo " +
+      "sblocca (Rilancia, Prendo io o spostamento), e l'admin viene avvisato con il motivo. Il coder fa prima push del branch. branch (\"claude/<taskId>\") e prUrl " +
       "facoltativi: il coder li passa per registrare il lavoro incompleto gia' pubblicato (salvati solo se validi).",
     { taskId: z.string(), reason: z.string().min(1), branch: z.string().optional(), prUrl: z.string().optional() },
     async ({ taskId, reason, branch, prUrl }) =>

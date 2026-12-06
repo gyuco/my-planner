@@ -20,7 +20,8 @@ import { assertAdmin, assertProjectAccess, assertTaskAccess, listProjectAssignee
 import { userActor } from "../services/notificationService.js";
 import { getAiFeatures } from "../services/semanticService.js";
 import { getPretriageStatus, runPretriage } from "../services/pretriageService.js";
-import { dispatchTask } from "../services/aiRoutineService.js";
+import { dispatchTask, retryAiTask } from "../services/aiRoutineService.js";
+import { takeOverAiTask } from "../services/aiService.js";
 import {
   taskFiltersQuerySchema,
   taskInputSchema,
@@ -28,6 +29,7 @@ import {
   moveTaskInputSchema,
   sendBackTaskInputSchema,
   taskAiInputSchema,
+  aiRetryInputSchema,
   dependencyInputSchema,
   commentInputSchema,
   createSubtasksInputSchema,
@@ -90,6 +92,26 @@ export async function taskRoutes(app: FastifyInstance) {
     await assertTaskAccess(user, taskId);
     const { answers } = aiAnswerInputSchema.parse(req.body ?? {});
     return reply.code(201).send(await answerAiQuestions(taskId, answers, userActor(user)));
+  });
+
+  // Sblocco di un task AI bloccato (solo admin): Rilancia lo stesso passo con
+  // resume e la nota facoltativa, oppure Prendo io (passo tolto, task
+  // assegnato a chi lo prende).
+  app.post("/tasks/:taskId/ai/retry", { onRequest: [app.authenticate] }, async (req) => {
+    const { taskId } = req.params as { taskId: string };
+    const user = (req as any).authUser;
+    assertAdmin(user);
+    await assertTaskAccess(user, taskId);
+    const body = aiRetryInputSchema.parse(req.body ?? {});
+    return retryAiTask(taskId, body);
+  });
+
+  app.post("/tasks/:taskId/ai/take-over", { onRequest: [app.authenticate] }, async (req) => {
+    const { taskId } = req.params as { taskId: string };
+    const user = (req as any).authUser;
+    assertAdmin(user);
+    await assertTaskAccess(user, taskId);
+    return takeOverAiTask(taskId, user.id, userActor(user));
   });
 
   app.patch("/tasks/:taskId", { onRequest: [app.authenticate] }, async (req) => {

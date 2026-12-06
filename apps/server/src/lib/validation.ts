@@ -182,6 +182,11 @@ export const taskAiInputSchema = z
     path: ["steps"],
   });
 
+/** "Rilancia" di un task AI bloccato (solo admin): nota facoltativa per questo solo avvio. */
+export const aiRetryInputSchema = z.object({
+  note: z.string().max(AI_NOTE_MAX_LENGTH).nullable().optional(),
+});
+
 /** Registrazione di un dispositivo per le notifiche push (PushSubscription del browser). */
 export const pushSubscriptionInputSchema = z.object({
   endpoint: z.string().url().max(2000),

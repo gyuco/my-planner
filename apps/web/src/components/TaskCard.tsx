@@ -343,7 +343,13 @@ export function TaskCard({
   );
 }
 
-/** Badge "AI" sulla card: passo in corso, percorso fermato o passo in attesa sulla colonna corrente. */
+/** Lunghezza massima del motivo del blocco nel badge (il testo completo e' nel titolo). */
+const BLOCKED_BADGE_MAX = 48;
+
+/**
+ * Badge "AI" sulla card: task bloccato ("⛔ Bloccato: <motivo>"), passo in
+ * corso ("🤖 <Passo> AI al lavoro") o passo in attesa sulla colonna corrente.
+ */
 function AiBadge({ task }: { task: Task }) {
   const { t } = useI18n();
   const running = aiRunningStep(task);
@@ -353,9 +359,11 @@ function AiBadge({ task }: { task: Task }) {
   let tone = "";
   let title = t.taskAi.badgeIdle;
   if (failure) {
-    label = t.taskAi.failedBadge;
-    tone = " badge-ai-failed";
-    title = t.taskAi.failed.replace("{reason}", failure.reason);
+    const reason = task.ai?.blocked?.reason ?? failure.reason;
+    const short = reason.length > BLOCKED_BADGE_MAX ? `${reason.slice(0, BLOCKED_BADGE_MAX - 1).trimEnd()}…` : reason;
+    label = t.taskAi.blockedBadge.replace("{reason}", short);
+    tone = " badge-ai-blocked";
+    title = t.taskAi.blockedBadge.replace("{reason}", reason);
   } else if (task.ai?.enabled && task.ai.waiting) {
     // Domande del triage in attesa di risposta (ai_ask).
     label = t.taskAi.waitingBadge;

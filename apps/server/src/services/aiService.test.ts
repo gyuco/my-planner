@@ -59,8 +59,12 @@ describe("coda AI (list_ai_tasks)", () => {
 
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + AI_RUN_TTL_MS + 1000);
-    expect(await listAiQueue([project.id])).toHaveLength(1);
+    // Il blocco scaduto non rimette il task in coda: diventa un blocco lock_expired.
+    expect(await listAiQueue([project.id])).toHaveLength(0);
+    expect((await getTask(task.id)).ai.blocked).toMatchObject({ cause: "lock_expired" });
     vi.useRealTimers();
+    await setTaskAi(task.id, { enabled: true, steps: ["triage", "coder", "reviewer"] }, admin.id);
+    expect((await listAiQueue([project.id])).map((q) => q.taskId)).toEqual([task.id]);
 
     const blocker = await createTask(project.id, { title: "Prima questo" });
     const coderTask = await createTask(project.id, { title: "Dopo" });
@@ -118,12 +122,12 @@ describe("passi AI", () => {
     const { admin, task } = await setup();
     await startAiStep(task.id, MCP);
     await moveTask(task.id, "in_progress", undefined, { type: "user", id: admin.id });
-    // Lo spostamento di un utente libera il blocco.
+    // Lo spostamento di un utente libera il blocco e revoca il passo: l'agente riceve CONFLICT.
     expect((await getTask(task.id)).ai.running).toBeNull();
-    await expect(completeAiStep(task.id, "fatto", MCP)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(completeAiStep(task.id, "fatto", MCP)).rejects.toMatchObject({ code: "CONFLICT" });
   });
 
-  it("il reviewer rimanda in TODO; al terzo rimando il percorso si ferma e avvisa l'admin", async () => {
+  it("il reviewer rimanda in TODO; al terzo rimando il task resta in Testing, bloccato, e avvisa l'admin", async () => {
     const { admin, task } = await setup(["coder", "reviewer"], "each");
     await moveTask(task.id, "todo");
 
@@ -134,7 +138,7 @@ describe("passi AI", () => {
       });
       await expect(rejectAiStep(task.id, "", MCP)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
       const t = await rejectAiStep(task.id, `manca il test ${round}`, MCP);
-      expect(t.status).toBe("todo");
+      expect(t.status).toBe(round === 3 ? "testing" : "todo");
       expect(t.ai.rejectCount).toBe(round);
       expect(Boolean(t.ai.failure)).toBe(round === 3);
     }
@@ -149,6 +153,7 @@ describe("passi AI", () => {
 
     // Solo il reviewer puo' rimandare.
     await setTaskAi(task.id, { enabled: true, steps: ["coder", "reviewer"], notify: "each" }, admin.id);
+    await moveTask(task.id, "todo", undefined, { type: "user", id: admin.id });
     await expect(rejectAiStep(task.id, "no", MCP)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
   });
 

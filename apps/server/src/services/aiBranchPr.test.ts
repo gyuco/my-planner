@@ -55,8 +55,8 @@ describe("branch e PR del coder", () => {
     }
     await expect(completeAiStep(task.id, "fatto", MCP, { prUrl: PR })).rejects.toThrow(/branch/);
     await expect(completeAiStep(task.id, "fatto", MCP, { branch })).rejects.toThrow(/prUrl/);
-    // Nessun effetto dei tentativi falliti.
-    expect((await getTask(task.id)).status).toBe("todo");
+    // Nessun effetto dei tentativi falliti: il coder preso in carico resta in In progress.
+    expect((await getTask(task.id)).status).toBe("in_progress");
 
     const done = await completeAiStep(task.id, "fatto", MCP, { branch, prUrl: PR });
     expect(done.status).toBe("testing");

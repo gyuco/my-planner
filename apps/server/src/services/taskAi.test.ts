@@ -27,6 +27,7 @@ describe("gestione AI del task", () => {
       running: null,
       rejectCount: 0,
       failure: null,
+      blocked: null,
       branch: null,
       prUrl: null,
       sessions: [],

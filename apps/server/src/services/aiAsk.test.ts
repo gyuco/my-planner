@@ -365,3 +365,21 @@ describe("istruzioni della coda AI (work_ai_queue)", () => {
     expect(text).toMatch(/al massimo 3 round/);
   });
 });
+
+describe("attesa (lotto C) e blocco (lotto B) sono stati distinti", () => {
+  it("il task in attesa non e' bloccato, la scadenza del blocco non lo tocca, Rilancia e Prendo io valgono solo per i bloccati", async () => {
+    const { expireStaleAiRuns, takeOverAiTask } = await import("./aiService.js");
+    const { retryAiTask } = await import("./aiRoutineService.js");
+    const { task, admin } = await askedTask({ configure: true });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 2 * 60 * 60 * 1000);
+    expect(await expireStaleAiRuns({ taskId: task.id })).toBe(0);
+    vi.useRealTimers();
+    const full = await getTask(task.id);
+    expect(full.ai.blocked).toBeNull();
+    expect(full.ai.failure).toBeNull();
+    expect(full.ai.waiting).not.toBeNull();
+    await expect(retryAiTask(task.id, {})).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(takeOverAiTask(task.id, admin.id, { type: "user", id: admin.id })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+});

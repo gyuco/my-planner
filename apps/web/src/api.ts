@@ -233,6 +233,16 @@ export function answerAiQuestions(taskId: string, answers: AiAnswer[]): Promise<
   return apiFetch(`/tasks/${taskId}/ai/answer`, { method: "POST", body: JSON.stringify({ answers }) });
 }
 
+/** "Rilancia" un task AI bloccato: stesso passo, resume, nota facoltativa per questo avvio (solo admin). */
+export function retryAiTask(taskId: string, note: string | null): Promise<AiDispatchResult> {
+  return apiFetch(`/tasks/${taskId}/ai/retry`, { method: "POST", body: JSON.stringify({ note }) });
+}
+
+/** "Prendo io": sblocca il task AI, toglie il passo bloccato e lo assegna all'utente (solo admin). */
+export function takeOverAiTask(taskId: string): Promise<Task> {
+  return apiFetch(`/tasks/${taskId}/ai/take-over`, { method: "POST" });
+}
+
 /** Avvia una sessione interattiva di Claude Code con la routine globale Sessione interattiva (solo admin). */
 export function startClaudeSession(
   projectId: string,

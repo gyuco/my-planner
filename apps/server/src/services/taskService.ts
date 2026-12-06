@@ -1,4 +1,5 @@
 import {
+  AI_BLOCK_CAUSES,
   AI_NOTE_MAX_LENGTH,
   AI_NOTIFY_MODES,
   AI_SESSIONS_LIMIT,
@@ -9,6 +10,9 @@ import {
   type CommentAuthorRole,
   type CommentKind,
   normalizeAiSteps,
+  type AiBlock,
+  type AiBlockCause,
+  type AiStep,
   type TaskAi,
   type TaskAiInput,
   emptySubtaskStatusCounts,
@@ -30,6 +34,7 @@ import { emitEvent } from "./activityService.js";
 import { listCustomStatusKeys, resolveStatus } from "./statusService.js";
 import { publishBoardChange } from "../lib/realtime.js";
 import { getAiFeatures, scheduleTaskIndex, scheduleTaskRemoval, semanticSearch } from "./semanticService.js";
+import { expireStaleAiRuns } from "./aiService.js";
 
 /**
  * Service layer condiviso tra route REST e tool MCP.
@@ -90,6 +95,21 @@ export function userDisplayName(user: { firstName: string; lastName: string; ema
   return [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email;
 }
 
+/** Blocco del task (`ai.blocked`): passo, causa, motivo, data e sessione del passo bloccato. */
+function serializeAiBlock(task: any): AiBlock | null {
+  if (!task.aiFailedAt) return null;
+  const step = (AI_STEPS as readonly string[]).includes(task.aiFailStep) ? (task.aiFailStep as AiStep) : null;
+  const cause = (AI_BLOCK_CAUSES as readonly string[]).includes(task.aiFailCause) ? (task.aiFailCause as AiBlockCause) : "ai_fail";
+  const session = step ? (task.aiSessions ?? []).find((s: any) => s.step === step) : null;
+  return {
+    step,
+    cause,
+    reason: task.aiFailReason ?? "",
+    at: new Date(task.aiFailedAt).toISOString(),
+    sessionUrl: toSessionUrl(session?.sessionUrl ?? null),
+  };
+}
+
 /** Campi AI grezzi del DB -> oggetto `ai` dell'API (vedi TaskAi in core). */
 function serializeAi(task: any): TaskAi {
   return {
@@ -105,6 +125,7 @@ function serializeAi(task: any): TaskAi {
         : null,
     rejectCount: task.aiRejectCount ?? 0,
     failure: task.aiFailedAt ? { at: new Date(task.aiFailedAt).toISOString(), reason: task.aiFailReason ?? "" } : null,
+    blocked: serializeAiBlock(task),
     branch: task.aiBranch ?? null,
     prUrl: task.aiPrUrl ?? null,
     sessions: (task.aiSessions ?? []).map((s: any) => ({
@@ -130,11 +151,13 @@ function serializeTask(task: any): any {
     tags, assignee, owner,
     aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiNote,
     aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason,
+    aiFailStep, aiFailCause, aiRunRevokedAt,
     aiBranch, aiPrUrl, aiSessions,
     aiWaitingCommentId, aiWaitingRound, aiAskedAt, aiAskRounds,
     ...rest
   } = task;
   void [aiWaitingCommentId, aiWaitingRound, aiAskedAt, aiAskRounds];
+  void [aiFailStep, aiFailCause, aiRunRevokedAt];
   void [aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason];
   void [aiBranch, aiPrUrl, aiSessions, aiNote];
   const out: any = { ...rest, tags: tagsToArray(tags ?? "") };
@@ -491,6 +514,7 @@ export async function listTasks(
 }
 
 export async function getTask(taskId: string) {
+  await expireStaleAiRuns({ taskId });
   const task = await prisma.task.findUnique({ where: { id: taskId }, include: TASK_INCLUDE });
   if (!task) throw new ApiErrorException("NOT_FOUND", "Task non trovato");
 
@@ -656,8 +680,11 @@ export async function setTaskAi(taskId: string, input: TaskAiInput, watcherId: s
     aiSteps: steps.join(","),
     aiFailedAt: null,
     aiFailReason: null,
+    aiFailStep: null,
+    aiFailCause: null,
     aiRunStep: null,
     aiRunStartedAt: null,
+    aiRunRevokedAt: null,
     aiRejectCount: 0,
   };
   if (input.notify !== undefined) data.aiNotify = input.notify;
@@ -765,11 +792,30 @@ export async function moveTask(
   }
 
   const data: any = { status, position: targetPosition };
-  // Un utente che sposta il task (gestione AI) libera il passo in corso e
-  // riprende un percorso fermato: il passo in attesa diventa quello della
-  // nuova colonna. Gli spostamenti degli agenti passano dai tool ai_*.
-  if (actor.type === "user" && existing.status !== status && (existing.aiRunStep || existing.aiFailedAt)) {
-    Object.assign(data, { aiRunStep: null, aiRunStartedAt: null, aiFailedAt: null, aiFailReason: null });
+  // Un utente che sposta il task (gestione AI) revoca il passo in corso (la
+  // prossima chiamata dell'agente riceve CONFLICT) e sblocca un task
+  // bloccato: il passo in attesa diventa quello della nuova colonna. Verso
+  // TODO azzera anche i rimandi del reviewer. Gli spostamenti degli agenti
+  // passano dai tool ai_*.
+  const humanMove = actor.type === "user" && existing.status !== status;
+  if (humanMove && (existing.aiRunStep || existing.aiFailedAt)) {
+    Object.assign(data, {
+      aiRunStep: null,
+      aiRunStartedAt: null,
+      aiFailedAt: null,
+      aiFailReason: null,
+      aiFailStep: null,
+      aiFailCause: null,
+      ...(existing.aiRunStep ? { aiRunRevokedAt: new Date() } : {}),
+    });
+  }
+  if (humanMove && status === "todo" && existing.aiRejectCount > 0) data.aiRejectCount = 0;
+  if (humanMove) {
+    // Le sessioni avviate per la vecchia colonna (prese in carico o no) sono revocate.
+    await prisma.aiSession.updateMany({
+      where: { taskId, outcome: null },
+      data: { outcome: "cancelled", closedAt: new Date() },
+    });
   }
   // Spostato a mano mentre aspetta le risposte al triage: l'attesa si azzera
   // e il triage non riprende (le domande restano senza risposta).
@@ -910,11 +956,13 @@ async function buildBoard(where: any, include: any, customKeys: string[], filter
 
 export async function getBoard(projectId: string, filters: BoardFilters = {}) {
   await getProjectOrThrow(projectId);
+  await expireStaleAiRuns({ projectId });
   const customKeys = await listCustomStatusKeys([projectId]);
   return buildBoard(await boardWhere({ projectId }, filters, [projectId]), TASK_INCLUDE, customKeys, filters);
 }
 
 export async function getAggregatedBoard(projectIds: string[] | undefined, filters: BoardFilters = {}) {
+  await expireStaleAiRuns(projectIds ? { projectIds } : {});
   const customKeys = await listCustomStatusKeys(projectIds);
   const where = await boardWhere(
     { project: projectIds ? { id: { in: projectIds } } : { archived: false } },

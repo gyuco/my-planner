@@ -167,13 +167,25 @@ model Task {
   aiNote      String?
   // Esecuzione (tool MCP ai_*): passo preso in carico da un agente (blocco
   // che scade dopo AI_RUN_TTL_MS), rimandi del reviewer nel giro corrente,
-  // fallimento (il task si ferma finche' un admin non riprende o un utente
-  // lo sposta).
+  // blocco (il task si ferma finche' un admin non lo sblocca o un utente lo
+  // sposta). Un passo non rinnovato con ai_heartbeat entro AI_RUN_TTL_MS
+  // diventa un blocco lock_expired.
   aiRunStep      String?
   aiRunStartedAt DateTime?
   aiRejectCount  Int       @default(0)
   aiFailedAt     DateTime?
   aiFailReason   String?
+  // Blocco del task (aiFailedAt valorizzato): passo bloccato e causa
+  // ("ai_fail" | "lock_expired" | "max_rejects" | "no_repo"). Il task resta
+  // nella colonna in cui si trova finche' un umano non lo sblocca (Rilancia,
+  // Prendo io o spostamento).
+  aiFailStep     String?
+  aiFailCause    String?
+  // Passo revocato da uno spostamento umano mentre era in corso: la prossima
+  // chiamata dell'agente (ai_complete_step / ai_reject / ai_fail) riceve
+  // CONFLICT. Azzerato dal successivo ai_start_step o dal salvataggio della
+  // gestione AI.
+  aiRunRevokedAt DateTime?
   // Lavoro del coder AI: branch (sempre claude/<taskId>) e pull request,
   // registrati con ai_complete_step / ai_fail e passati alle routine.
   aiBranch String?

@@ -1,10 +1,14 @@
 import {
   AI_ASK_LIMITS,
   AI_ASK_MAX_ROUNDS,
+  AI_LOCK_EXPIRED_REASON,
   AI_MAX_REJECTS,
+  AI_MAX_REJECTS_REASON,
   AI_RUN_TTL_MS,
+  AI_STEP_RUN_STATUS,
   AI_STEP_STATUS,
   AI_STEP_TARGET,
+  AI_STEPS,
   ApiErrorException,
   GITHUB_PR_URL_PATTERN,
   aiBranchName,
@@ -13,26 +17,31 @@ import {
   type AiAnswerSet,
   type AiQuestion,
   type AiQuestionSet,
+  type AiBlockCause,
   type AiSessionOutcome,
   type AiStep,
   type TaskPriority,
 } from "@my-planner/core";
 import { prisma } from "../lib/prisma.js";
 import { emitEvent } from "./activityService.js";
-import { addComment, computeBlockedByOpenCount, getTask, moveTask } from "./taskService.js";
-import type { Actor } from "./notificationService.js";
+import { addComment, computeBlockedByOpenCount, getTask, moveTask, updateTask } from "./taskService.js";
+import { SYSTEM_ACTOR, type Actor } from "./notificationService.js";
 
 /**
  * Esecuzione dei passi AI di un task (tool MCP ai_*). Il server decide le
  * transizioni, non l'agente:
- *  - triage:   Draft   -> TODO
- *  - coder:    TODO    -> Testing   (solo task senza blocchi aperti)
- *  - reviewer: Testing -> Done, oppure di nuovo TODO (rimando, al massimo
- *              AI_MAX_REJECTS giri, poi il percorso si ferma)
- * Un passo preso in carico blocca il task per AI_RUN_TTL_MS, cosi' due
- * agenti non lavorano lo stesso task. Un percorso fermato (fallimento) resta
- * fermo finche' un admin non salva di nuovo la gestione AI o un utente sposta
- * il task.
+ *  - triage:   resta in Draft mentre lavora, poi -> TODO
+ *  - coder:    ai_start_step sposta TODO -> In progress (solo task senza
+ *              blocchi aperti), poi -> Testing
+ *  - reviewer: resta in Testing mentre lavora, poi -> Done, oppure di nuovo
+ *              TODO (rimando); al rimando numero AI_MAX_REJECTS resta in
+ *              Testing, bloccato (max_rejects)
+ * Un passo preso in carico blocca il task per AI_RUN_TTL_MS, rinnovabile con
+ * ai_heartbeat; se non viene rinnovato il task diventa bloccato
+ * (lock_expired). Un task bloccato (ai_fail, lock_expired, max_rejects,
+ * no_repo) resta nella colonna in cui si trova: un task in In progress non
+ * torna mai in TODO per un'azione automatica. Lo sblocca un umano: Rilancia,
+ * Prendo io, spostamento del task o salvataggio della gestione AI.
  */
 
 const STEP_LABEL: Record<AiStep, string> = { triage: "Triage", coder: "Coder", reviewer: "Reviewer" };
@@ -58,6 +67,40 @@ function isRunFresh(task: AiTaskRow, now = Date.now()) {
 /** Passo che parte dalla colonna corrente, se scelto (ignora blocco e fallimento). */
 function stepForStatus(task: AiTaskRow): AiStep | null {
   return stepsOf(task).find((s) => AI_STEP_STATUS[s] === task.status) ?? null;
+}
+
+/**
+ * Passo coder rilanciato su un task gia' in In progress (Rilancia dopo un
+ * blocco): si puo' prendere in carico solo se c'e' la sessione aperta del
+ * rilancio, cosi' uno spostamento umano in In progress non avvia l'AI.
+ */
+async function resumableInProgressStep(task: AiTaskRow): Promise<AiStep | null> {
+  if (task.status !== AI_STEP_RUN_STATUS.coder || !stepsOf(task).includes("coder")) return null;
+  const open = await prisma.aiSession.findFirst({ where: { taskId: task.id, step: "coder", outcome: null }, select: { id: true } });
+  return open ? "coder" : null;
+}
+
+/** Passo bloccato del task: quello registrato, il reviewer per max_rejects, altrimenti quello della colonna. */
+export function blockedStepOf(task: {
+  aiFailStep: string | null;
+  aiFailCause: string | null;
+  aiSteps: string;
+  status: string;
+}): AiStep | null {
+  if (task.aiFailCause === "max_rejects") return "reviewer";
+  if (task.aiFailStep && (AI_STEPS as readonly string[]).includes(task.aiFailStep)) return task.aiFailStep as AiStep;
+  const steps = normalizeAiSteps(task.aiSteps.split(","));
+  return (
+    steps.find((s) => AI_STEP_STATUS[s] === task.status) ??
+    steps.find((s) => AI_STEP_RUN_STATUS[s] === task.status) ??
+    null
+  );
+}
+
+function assertNotBlocked(task: AiTaskRow) {
+  if (task.aiFailedAt) {
+    throw new ApiErrorException("CONFLICT", `Task AI bloccato: ${task.aiFailReason ?? ""}`.trim());
+  }
 }
 
 function assertAiEnabled(task: AiTaskRow | null): asserts task is AiTaskRow {
@@ -104,6 +147,7 @@ export interface AiQueueItem {
  * urgente. `projectIds` undefined = tutti i progetti non archiviati.
  */
 export async function listAiQueue(projectIds: string[] | undefined, step?: AiStep): Promise<AiQueueItem[]> {
+  await expireStaleAiRuns(projectIds ? { projectIds } : {});
   const statuses = step ? [AI_STEP_STATUS[step]] : ["draft", "todo", "testing"];
   const tasks = await prisma.task.findMany({
     where: {
@@ -144,18 +188,21 @@ export async function listAiQueue(projectIds: string[] | undefined, step?: AiSte
     }));
 }
 
-/** Prende in carico il passo in attesa del task (blocco per AI_RUN_TTL_MS). */
+/**
+ * Prende in carico il passo in attesa del task (blocco per AI_RUN_TTL_MS,
+ * rinnovabile con ai_heartbeat). Il coder sposta il task da TODO a In
+ * progress, dove resta finche' il passo non si chiude.
+ */
 export async function startAiStep(taskId: string, actor: Actor, expectedStep?: AiStep) {
+  await expireStaleAiRuns({ taskId });
   const task = await loadTask(taskId);
   assertAiEnabled(task);
-  if (task.aiFailedAt) {
-    throw new ApiErrorException("CONFLICT", `Percorso AI fermato: ${task.aiFailReason ?? ""}`.trim());
-  }
+  assertNotBlocked(task);
   if (isRunFresh(task)) {
     throw new ApiErrorException("CONFLICT", `Passo ${task.aiRunStep} gia' in corso su questo task`);
   }
   if (task.aiWaitingCommentId) throw new ApiErrorException("CONFLICT", WAITING_MESSAGE);
-  const step = stepForStatus(task);
+  const step = stepForStatus(task) ?? (await resumableInProgressStep(task));
   if (!step) throw new ApiErrorException("VALIDATION_ERROR", "Nessun passo AI in attesa nella colonna corrente");
   if (expectedStep && expectedStep !== step) {
     throw new ApiErrorException("VALIDATION_ERROR", `Il passo in attesa e' ${step}, non ${expectedStep}`);
@@ -165,7 +212,12 @@ export async function startAiStep(taskId: string, actor: Actor, expectedStep?: A
     if (blocked > 0) throw new ApiErrorException("DEPENDENCY_BLOCKED", `Task bloccato da ${blocked} task non completati`);
   }
 
-  await prisma.task.update({ where: { id: taskId }, data: { aiRunStep: step, aiRunStartedAt: new Date() } });
+  // Il coder lavora in In progress (lo spostamento non avvia routine).
+  if (task.status !== AI_STEP_RUN_STATUS[step]) await moveTask(taskId, AI_STEP_RUN_STATUS[step], undefined, actor);
+  await prisma.task.update({
+    where: { id: taskId },
+    data: { aiRunStep: step, aiRunStartedAt: new Date(), aiRunRevokedAt: null },
+  });
   await emitEvent({
     projectId: task.projectId,
     taskId,
@@ -176,18 +228,60 @@ export async function startAiStep(taskId: string, actor: Actor, expectedStep?: A
   return getTask(taskId);
 }
 
-/** Passo su cui l'agente sta lavorando: quello preso in carico, o quello in attesa se non lo ha preso. */
-function currentStep(task: AiTaskRow): AiStep {
-  const running = task.aiRunStep as AiStep | null;
-  const step = running && stepsOf(task).includes(running) ? running : stepForStatus(task);
-  if (!step) throw new ApiErrorException("VALIDATION_ERROR", "Nessun passo AI in corso o in attesa su questo task");
-  if (AI_STEP_STATUS[step] !== task.status) {
+/**
+ * Rinnova il blocco del passo in corso per altri AI_RUN_TTL_MS (ai_heartbeat).
+ * CONFLICT se non c'e' un passo in corso (mai preso, revocato da uno
+ * spostamento, chiuso), se e' scaduto o se il task e' bloccato o spostato.
+ */
+export async function heartbeatAiStep(taskId: string, _actor: Actor) {
+  await expireStaleAiRuns({ taskId });
+  const task = await loadTask(taskId);
+  assertAiEnabled(task);
+  assertNotBlocked(task);
+  const step = task.aiRunStep as AiStep | null;
+  if (!step || !task.aiRunStartedAt) {
     throw new ApiErrorException(
       "CONFLICT",
-      `Il task non e' piu' nella colonna del passo ${step} (ora e' in ${task.status}): ricomincia da list_ai_tasks`,
+      "Nessun passo AI in corso su questo task (non preso, revocato da uno spostamento o gia' chiuso): termina",
     );
   }
-  if (task.aiFailedAt) throw new ApiErrorException("CONFLICT", "Percorso AI fermato: riprendilo prima di continuare");
+  if (task.status !== AI_STEP_RUN_STATUS[step]) {
+    throw new ApiErrorException("CONFLICT", `Il task non e' piu' nella colonna del passo ${step} (ora e' in ${task.status}): termina`);
+  }
+  await prisma.task.update({ where: { id: taskId }, data: { aiRunStartedAt: new Date() } });
+  return getTask(taskId);
+}
+
+/**
+ * Passo su cui l'agente sta lavorando: quello preso in carico, oppure (senza
+ * ai_start_step) quello in attesa nella colonna. CONFLICT se il task e'
+ * bloccato, se il blocco e' scaduto, se il task e' stato spostato o se il
+ * passo e' stato revocato da uno spostamento umano. Con `allowNone` (ai_fail)
+ * un task senza passo restituisce null invece di un errore.
+ */
+async function currentStep(task: AiTaskRow, options: { allowNone?: boolean } = {}): Promise<AiStep | null> {
+  assertNotBlocked(task);
+  const running = task.aiRunStep as AiStep | null;
+  if (running && stepsOf(task).includes(running)) {
+    if (!isRunFresh(task)) {
+      await expireStaleAiRuns({ taskId: task.id });
+      throw new ApiErrorException("CONFLICT", "Blocco del passo scaduto: il task e' bloccato, termina");
+    }
+    if (AI_STEP_RUN_STATUS[running] !== task.status) {
+      throw new ApiErrorException(
+        "CONFLICT",
+        `Il task non e' piu' nella colonna del passo ${running} (ora e' in ${task.status}): ricomincia da list_ai_tasks`,
+      );
+    }
+    return running;
+  }
+  if (task.aiRunRevokedAt) {
+    throw new ApiErrorException("CONFLICT", "Il passo AI e' stato revocato da uno spostamento del task: termina");
+  }
+  const step = stepForStatus(task);
+  if (!step && !options.allowNone) {
+    throw new ApiErrorException("VALIDATION_ERROR", "Nessun passo AI in corso o in attesa su questo task");
+  }
   return step;
 }
 
@@ -225,7 +319,7 @@ export async function closeOpenAiSession(taskId: string, outcome: AiSessionOutco
 export async function completeAiStep(taskId: string, summary: string, actor: Actor, refs: AiWorkRefs = {}) {
   const task = await loadTask(taskId);
   assertAiEnabled(task);
-  const step = currentStep(task);
+  const step = (await currentStep(task))!;
   const text = cleanText(summary, "summary");
   const work: { aiBranch?: string; aiPrUrl?: string } = {};
   if (step === "coder") {
@@ -253,40 +347,56 @@ export async function completeAiStep(taskId: string, summary: string, actor: Act
   return getTask(taskId);
 }
 
-/** Il reviewer rimanda in TODO; dopo AI_MAX_REJECTS rimandi il percorso si ferma. */
+/**
+ * Il reviewer rimanda in TODO. Al rimando numero AI_MAX_REJECTS il task non si
+ * sposta: resta in Testing, bloccato con causa max_rejects.
+ */
 export async function rejectAiStep(taskId: string, reason: string, actor: Actor) {
   const task = await loadTask(taskId);
   assertAiEnabled(task);
-  const step = currentStep(task);
+  const step = await currentStep(task);
   if (step !== "reviewer") throw new ApiErrorException("VALIDATION_ERROR", "Solo il passo reviewer puo' rimandare il task");
   const text = cleanText(reason, "reason");
   const count = task.aiRejectCount + 1;
   const stop = count >= AI_MAX_REJECTS;
 
-  await addComment(taskId, `**🤖 Review: rimandato in TODO** (giro ${count}/${AI_MAX_REJECTS})\n\n${text}`, actor, { kind: "ai_reject" });
+  await addComment(
+    taskId,
+    stop
+      ? `**🤖 Review: modifiche richieste, task bloccato** (giro ${count}/${AI_MAX_REJECTS})\n\n${text}`
+      : `**🤖 Review: rimandato in TODO** (giro ${count}/${AI_MAX_REJECTS})\n\n${text}`,
+    actor,
+    { kind: "ai_reject" },
+  );
   await prisma.task.update({
     where: { id: taskId },
     data: { aiRunStep: null, aiRunStartedAt: null, aiRejectCount: count },
   });
   await closeOpenAiSession(taskId, "rejected");
-  // Il percorso si ferma prima dello spostamento: lo spostamento avvia il
-  // passo della nuova colonna, che non deve partire su un task fermato.
   if (stop) {
-    await markAiStepFailed(task, "reviewer", `Rimandato ${count} volte dal reviewer. Ultimo motivo: ${text}`, actor);
+    await markAiStepFailed(
+      task,
+      "reviewer",
+      `${AI_MAX_REJECTS_REASON}. Rimandato ${count} volte dal reviewer. Ultimo motivo: ${text}`,
+      actor,
+      "max_rejects",
+    );
+    return getTask(taskId);
   }
   await moveTask(taskId, "todo", undefined, actor);
   return getTask(taskId);
 }
 
 /**
- * Il passo non si puo' completare: il task resta dov'e', il percorso si ferma
- * e l'admin viene avvisato. branch e prUrl facoltativi (lavoro incompleto del
- * coder): salvati solo se validi.
+ * Il passo non si puo' completare: il task non si sposta mai, resta bloccato
+ * nella colonna in cui si trova (Draft, In progress o Testing) e l'admin
+ * viene avvisato. branch e prUrl facoltativi (lavoro incompleto del coder):
+ * salvati solo se validi.
  */
 export async function failAiStep(taskId: string, reason: string, actor: Actor, refs: AiWorkRefs = {}) {
   const task = await loadTask(taskId);
   assertAiEnabled(task);
-  const step = ((task.aiRunStep as AiStep | null) ?? stepForStatus(task)) || null;
+  const step = await currentStep(task, { allowNone: true });
   const text = cleanText(reason, "reason");
   const branch = validBranch(taskId, refs.branch);
   const prUrl = validPrUrl(refs.prUrl);
@@ -297,21 +407,32 @@ export async function failAiStep(taskId: string, reason: string, actor: Actor, r
     });
   }
   await addComment(taskId, `**🤖 ${step ? STEP_LABEL[step] : "AI"}: passo non completato**\n\n${text}`, actor, { kind: "ai_fail" });
-  await markAiStepFailed(task, step, text, actor);
+  await markAiStepFailed(task, step, text, actor, "ai_fail");
   await closeOpenAiSession(taskId, "failed");
   return getTask(taskId);
 }
 
-/** Ferma il percorso AI del task (fallimento del passo) e avvisa chi segue l'AI. */
+/**
+ * Blocca il task AI (il task resta dov'e') con passo, causa e motivo, e avvisa
+ * chi segue l'AI.
+ */
 export async function markAiStepFailed(
   task: { id: string; projectId: string; title: string; parentId: string | null; aiWatcherId: string | null; aiNotify: string },
   step: AiStep | null,
   reason: string,
   actor: Actor,
+  cause: AiBlockCause = "ai_fail",
 ) {
   await prisma.task.update({
     where: { id: task.id },
-    data: { aiFailedAt: new Date(), aiFailReason: reason.slice(0, 2000), aiRunStep: null, aiRunStartedAt: null },
+    data: {
+      aiFailedAt: new Date(),
+      aiFailReason: reason.slice(0, 2000),
+      aiFailStep: step,
+      aiFailCause: cause,
+      aiRunStep: null,
+      aiRunStartedAt: null,
+    },
   });
   await emitEvent({
     projectId: task.projectId,
@@ -421,7 +542,7 @@ export async function askAiQuestions(taskId: string, input: AiAskInput, actor: A
   if (task.aiRunStep !== "triage") {
     throw new ApiErrorException("VALIDATION_ERROR", "Solo il passo triage puo' fare domande con ai_ask");
   }
-  currentStep(task);
+  await currentStep(task);
   if (task.aiAskRounds >= AI_ASK_MAX_ROUNDS) {
     throw new ApiErrorException(
       "MAX_ROUNDS",
@@ -526,4 +647,93 @@ export async function answerAiQuestions(taskId: string, rawAnswers: unknown, act
   const structured: AiAnswerSet = { questionCommentId: task.aiWaitingCommentId, round: set.round, answers };
   const comment = await addComment(taskId, answerBody(set, answers), actor, { kind: "ai_answer", structured });
   return { comment, task: await getTask(taskId) };
+}
+
+/**
+ * Blocca i passi presi in carico e non rinnovati entro AI_RUN_TTL_MS (causa
+ * lock_expired): la sessione aperta si chiude con esito `expired`, chi segue
+ * l'AI viene avvisato, nessun riavvio. Chiamata periodicamente (cron del
+ * Worker, timer del server Node) e prima delle letture (coda, task, board).
+ * Restituisce quanti task ha bloccato.
+ */
+export async function expireStaleAiRuns(
+  filter: { taskId?: string; projectId?: string; projectIds?: string[] } = {},
+): Promise<number> {
+  const cutoff = new Date(Date.now() - AI_RUN_TTL_MS);
+  const stale = await prisma.task.findMany({
+    where: {
+      aiRunStep: { not: null },
+      aiRunStartedAt: { lte: cutoff },
+      aiFailedAt: null,
+      ...(filter.taskId ? { id: filter.taskId } : {}),
+      ...(filter.projectId ? { projectId: filter.projectId } : {}),
+      ...(filter.projectIds ? { projectId: { in: filter.projectIds } } : {}),
+    },
+    select: {
+      id: true,
+      projectId: true,
+      title: true,
+      parentId: true,
+      aiWatcherId: true,
+      aiNotify: true,
+      aiRunStep: true,
+    },
+  });
+  for (const task of stale) {
+    const step = (AI_STEPS as readonly string[]).includes(task.aiRunStep ?? "") ? (task.aiRunStep as AiStep) : null;
+    await markAiStepFailed(task, step, AI_LOCK_EXPIRED_REASON, SYSTEM_ACTOR, "lock_expired");
+    await closeOpenAiSession(task.id, "expired");
+  }
+  return stale.length;
+}
+
+/** Valori della gestione AI per il log attivita' (come in setTaskAi). */
+function aiSummary(enabled: boolean, steps: AiStep[], notify: string): string | null {
+  return enabled ? `${steps.join(",")}|${notify}` : null;
+}
+
+/**
+ * "Prendo io" (solo admin, controllo nelle route): sblocca il task, toglie il
+ * passo bloccato dai passi AI del task (se era l'unico la gestione AI si
+ * spegne) e assegna il task all'utente. Il task resta nella sua colonna.
+ */
+export async function takeOverAiTask(taskId: string, userId: string, actor: Actor) {
+  const task = await loadTask(taskId);
+  if (!task) throw new ApiErrorException("NOT_FOUND", "Task non trovato");
+  if (!task.aiFailedAt) throw new ApiErrorException("VALIDATION_ERROR", "Il task non e' bloccato");
+  const step = blockedStepOf(task);
+  const steps = stepsOf(task);
+  const remaining = steps.filter((s) => s !== step);
+  const enabled = task.aiEnabled && remaining.length > 0;
+
+  await prisma.task.update({
+    where: { id: taskId },
+    data: {
+      aiEnabled: enabled,
+      aiSteps: remaining.join(","),
+      aiFailedAt: null,
+      aiFailReason: null,
+      aiFailStep: null,
+      aiFailCause: null,
+      aiRunStep: null,
+      aiRunStartedAt: null,
+      aiRunRevokedAt: null,
+      aiWaitingCommentId: null,
+      aiWaitingRound: null,
+      aiAskedAt: null,
+    },
+  });
+  const from = aiSummary(task.aiEnabled, steps, task.aiNotify);
+  const to = aiSummary(enabled, remaining, task.aiNotify);
+  if (from !== to) {
+    await emitEvent({
+      projectId: task.projectId,
+      taskId,
+      type: "task.updated",
+      actor,
+      data: { title: task.title, parentId: task.parentId, changes: [{ field: "ai", from, to }] },
+    });
+  }
+  if (task.assigneeId !== userId) await updateTask(taskId, { assigneeId: userId }, actor);
+  return getTask(taskId);
 }

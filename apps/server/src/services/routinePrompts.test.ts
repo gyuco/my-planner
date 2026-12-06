@@ -19,19 +19,43 @@ describe("prompt delle routine", () => {
       // Nessun dato di un progetto specifico.
       expect(text).not.toMatch(/projectId [a-z0-9]{20,}/);
       expect(text).not.toContain("gyuco/mia");
-      // Solo funzioni che My Planner offre davvero: niente heartbeat, modalita'
-      // dei passi o colonna In progress gestita dall'AI (le domande del triage,
-      // ai_ask, ci sono).
-      for (const missing of ["ai_heartbeat", "pipeline", "resume", "In progress"]) {
+      // Solo funzioni che My Planner offre davvero: niente modalita' dei passi
+      // (lotto D).
+      for (const missing of ["pipeline"]) {
         expect(text).not.toContain(missing);
       }
     }
   });
 
-  it("descrive cosa succede al task quando il passo fallisce", () => {
+  it("descrive cosa succede al task quando il passo fallisce: resta bloccato nella sua colonna", () => {
+    expect(ROUTINE_PROMPTS.triage).toMatch(/resta in Draft[^.]*bloccato/);
+    expect(ROUTINE_PROMPTS.coder).toMatch(/resta in In progress[^.]*bloccato/);
+    expect(ROUTINE_PROMPTS.reviewer).toMatch(/resta in Testing[^.]*bloccato/);
     for (const step of ["triage", "coder", "reviewer"] as const) {
-      expect(ROUTINE_PROMPTS[step]).toMatch(/resta in (Draft|TODO|Testing)[^.]*fermato/);
+      expect(ROUTINE_PROMPTS[step]).not.toMatch(/resta in TODO/);
     }
+  });
+
+  it("heartbeat e rilancio: ai_heartbeat almeno ogni 20 minuti, resume con ultimo ai_fail e note", () => {
+    for (const step of ["triage", "coder", "reviewer"] as const) {
+      const p = ROUTINE_PROMPTS[step];
+      expect(p).toContain("ai_heartbeat(taskId)");
+      expect(p).toMatch(/almeno ogni 20 minuti/);
+      expect(p).toMatch(/prima (di un|dei) comand/);
+      expect(p).toMatch(/resume[^.]*true/);
+      expect(p).toMatch(/ultimo commento ai_fail/);
+      expect(p).toContain("CONFLICT");
+    }
+    // La sessione interattiva non lavora passi: non chiama ai_heartbeat.
+    expect(ROUTINE_PROMPTS.interactive).toMatch(/NON chiamare[^]*ai_heartbeat/);
+  });
+
+  it("coder: il task passa in In progress e non torna mai in TODO; push del branch prima di ai_fail", () => {
+    const p = ROUTINE_PROMPTS.coder;
+    expect(p).toMatch(/ai_start_step[^]*In progress/);
+    expect(p).toMatch(/non torna mai[^.]*TODO/);
+    expect(p).toMatch(/push del branch[^]*ai_fail/);
+    expect(p).toMatch(/Rilancia/);
   });
 
   it("triage: passo, analisi senza codice, assunzioni, repo dal payload", () => {

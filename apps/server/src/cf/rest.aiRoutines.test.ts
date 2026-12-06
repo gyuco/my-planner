@@ -10,8 +10,10 @@ vi.mock("./smtpSocket.js", () => ({
 import { buildRestApp } from "./rest.js";
 import { signAccessToken } from "./jwt.js";
 import { createUser } from "../services/userService.js";
-import { createProject, createTask, setTaskAi, updateProject } from "../services/taskService.js";
+import { createProject, createTask, getTask, setTaskAi, updateProject } from "../services/taskService.js";
 import { setRoutineConfig } from "../services/aiRoutineService.js";
+import { failAiStep, startAiStep } from "../services/aiService.js";
+import { prisma } from "../lib/prisma.js";
 import { setBackgroundRunner } from "../lib/email/provider.js";
 
 /**
@@ -139,5 +141,50 @@ describe("REST Cloudflare: routine per progetto rimosse", () => {
       const res = await call(app, method, url, adminToken, method === "PUT" ? { routineId: "trig_01ABCDEFGHJK", token: TOKEN } : undefined);
       expect(res.status, `${method} ${url}`).toBe(404);
     }
+  });
+});
+
+describe("REST Cloudflare sblocco: POST /tasks/:taskId/ai/retry e /ai/take-over", () => {
+  async function blocked() {
+    const s = await setup();
+    await startAiStep(s.task.id, { type: "mcp" });
+    await failAiStep(s.task.id, "descrizione vaga", { type: "mcp" });
+    return s;
+  }
+
+  it("solo admin: il manager riceve 403 e il blocco resta", async () => {
+    const app = buildRestApp();
+    const { task, managerToken } = await blocked();
+    await setRoutineConfig("triage", { routineId: "trig_01ABCDEFGHJK", token: TOKEN });
+    expect((await call(app, "POST", `/tasks/${task.id}/ai/retry`, managerToken, { note: "x" })).status).toBe(403);
+    expect((await call(app, "POST", `/tasks/${task.id}/ai/take-over`, managerToken)).status).toBe(403);
+    expect(fires).toHaveLength(0);
+    expect((await getTask(task.id)).ai.blocked).not.toBeNull();
+  });
+
+  it("Rilancia: riavvia lo stesso passo con resume e la nota", async () => {
+    const app = buildRestApp();
+    const { task, adminToken } = await blocked();
+    await setRoutineConfig("triage", { routineId: "trig_01ABCDEFGHJK", token: TOKEN });
+    const res = await call(app, "POST", `/tasks/${task.id}/ai/retry`, adminToken, { note: "guarda il commento" });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ fired: true, taskId: task.id, step: "triage" });
+    const json = JSON.parse(String(fires[0].body.text).split("\n").slice(1).join("\n"));
+    expect(json).toMatchObject({ resume: true, note: "guarda il commento" });
+    expect((await getTask(task.id)).ai.blocked).toBeNull();
+    // Task non piu' bloccato: 400.
+    expect((await call(app, "POST", `/tasks/${task.id}/ai/retry`, adminToken, {})).status).toBe(400);
+  });
+
+  it("Prendo io: sblocca, toglie il passo e assegna all'admin", async () => {
+    const app = buildRestApp();
+    const { task, adminToken } = await blocked();
+    const res = await call(app, "POST", `/tasks/${task.id}/ai/take-over`, adminToken);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    const admin = await prisma.user.findFirstOrThrow({ where: { email: "admin@example.com" } });
+    expect(body).toMatchObject({ id: task.id, status: "draft", assigneeId: admin.id });
+    expect(body.ai.blocked).toBeNull();
+    expect(body.ai.enabled).toBe(false);
   });
 });

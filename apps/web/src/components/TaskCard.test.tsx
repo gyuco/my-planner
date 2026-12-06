@@ -62,6 +62,36 @@ describe("TaskCard: link alla sessione Claude", () => {
   });
 });
 
+describe("TaskCard: badge AI al lavoro e Bloccato", () => {
+  beforeEach(() => localStorage.setItem(LOCALE_STORAGE_KEY, "it"));
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  it("passo in corso: 🤖 <Passo> AI al lavoro", () => {
+    renderCard(task({ ...base, sessions, running: { step: "coder", startedAt: new Date().toISOString() } }));
+    expect(screen.getByText(/🤖 Coder AI al lavoro/)).toBeTruthy();
+  });
+
+  it("task bloccato: ⛔ Bloccato: <motivo>, con il motivo completo nel titolo", () => {
+    const reason = "La suite di integrazione fallisce: patients.e2e.spec.ts (timeout DB) dopo tre tentativi di avvio del database";
+    const { container } = renderCard(
+      task({
+        ...base,
+        sessions,
+        running: null,
+        failure: { at: "2026-12-06T10:42:00.000Z", reason },
+        blocked: { step: "coder", cause: "ai_fail", reason, at: "2026-12-06T10:42:00.000Z", sessionUrl: null },
+      }),
+    );
+    const badge = container.querySelector(".badge-ai-blocked");
+    expect(badge?.textContent).toContain("⛔ Bloccato: La suite di integrazione fallisce");
+    expect(badge?.getAttribute("title")).toContain(reason);
+    expect(screen.queryByText(/AI al lavoro/)).toBeNull();
+  });
+});
+
 describe("TaskCard: domande del triage", () => {
   beforeEach(() => localStorage.setItem(LOCALE_STORAGE_KEY, "it"));
   afterEach(() => {
