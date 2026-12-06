@@ -1,9 +1,16 @@
 import { test, expect } from "@playwright/test";
-import { createProjectViaApi, loginViaUi, selectProjectInSidebar } from "./helpers";
+import { API_BASE, createProjectViaApi, getJwt, loginViaUi, selectProjectInSidebar } from "./helpers";
 
 test.describe("T19 - toolbar della board: Aggiorna e Avvia coda AI", () => {
   test("Aggiorna c'e' sempre; Avvia coda AI compare solo con la routine configurata", async ({ page }) => {
     const project = await createProjectViaApi(`T19 Toolbar ${Date.now()}`);
+    // La routine si registra solo su un progetto con repository GitHub.
+    const res = await fetch(`${API_BASE}/projects/${project.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${await getJwt()}` },
+      body: JSON.stringify({ repoUrl: "gyuco/demo" }),
+    });
+    expect(res.ok).toBe(true);
     await loginViaUi(page);
     await selectProjectInSidebar(page, project.name);
 
