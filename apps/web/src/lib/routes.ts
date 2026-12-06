@@ -3,7 +3,7 @@ import { matchPath } from "react-router-dom";
 export type AppView = "board" | "stats" | "profile" | "activity" | "guide" | "assistant" | "settings";
 
 /** Tab della pagina Impostazioni (solo admin), nell'ordine mostrato. */
-export const SETTINGS_TABS = ["users", "gemini", "email", "storage"] as const;
+export const SETTINGS_TABS = ["users", "gemini", "email", "storage", "ai-routines"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export interface ParsedRoute {

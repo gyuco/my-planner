@@ -16,7 +16,7 @@ import { TASK_STATUSES, isBaseStatus, type Board, type TaskStatusKey } from "@my
 import type { BoardTask } from "./TaskCard";
 import { TaskCard } from "./TaskCard";
 import { ClaudeSessionModal } from "./ClaudeSessionModal";
-import { ApiRequestError, moveTask, runAiRoutine, type DoneTasksQuery, sendBackTask as sendBackTaskRequest } from "../api";
+import { ApiRequestError, moveTask, type DoneTasksQuery, sendBackTask as sendBackTaskRequest } from "../api";
 import { SendBackModal } from "./SendBackModal";
 import { DoneTasksModal } from "./DoneTasksModal";
 import { ArchiveCheckIcon, RefreshIcon } from "./Icons";
@@ -88,8 +88,8 @@ interface KanbanBoardProps {
   doneCount?: number | null;
   /** Filtri per l'archivio dei completati (pulsante Done). */
   doneQuery: DoneTasksQuery;
-  /** Progetto con routine AI configurata: mostra "Avvia coda AI" e "Apri sessione Claude" (solo admin). */
-  aiQueueProjectId?: string | null;
+  /** Progetto su cui l'admin puo' aprire una sessione Claude (routine globale Sessione interattiva). */
+  claudeSessionProjectId?: string | null;
   /** Solo admin: pulsante sulla card che apre la gestione AI senza aprire il task. */
   onTaskAi?: (task: BoardTask) => void;
 }
@@ -286,7 +286,7 @@ export function KanbanBoard({
   onBoardChange,
   onTaskClick,
   onRefresh,
-  aiQueueProjectId,
+  claudeSessionProjectId,
   onTaskAi,
   doneCount = null,
   doneQuery,
@@ -294,7 +294,6 @@ export function KanbanBoard({
   const { t } = useI18n();
   const toast = useToast();
   const [refreshing, setRefreshing] = useState(false);
-  const [aiQueueBusy, setAiQueueBusy] = useState(false);
   const [claudeSessionOpen, setClaudeSessionOpen] = useState(false);
 
   async function handleRefresh() {
@@ -307,20 +306,7 @@ export function KanbanBoard({
     }
   }
 
-  async function handleRunAiQueue() {
-    if (!aiQueueProjectId || aiQueueBusy) return;
-    setAiQueueBusy(true);
-    try {
-      const res = await runAiRoutine(aiQueueProjectId);
-      if (res.fired) toast.success(t.aiRoutine.fired.replace("{count}", String(res.taskIds.length)));
-      else toast.error(t.aiRoutine.notFired.replace("{reason}", res.reason ?? "?"));
-      if (res.fired) onBoardChange();
-    } catch (err) {
-      toast.error(err instanceof ApiRequestError ? err.message : t.aiRoutine.notFired.replace("{reason}", "?"));
-    } finally {
-      setAiQueueBusy(false);
-    }
-  }
+
   const boardStatuses = boardColumnKeys(board);
   const COLUMNS: { status: TaskStatusKey; label: string }[] = boardStatuses.map((status) => ({
     status,
@@ -557,18 +543,7 @@ export function KanbanBoard({
             {t.board.loadingProject}
           </span>
         )}
-        {aiQueueProjectId && (
-          <button
-            type="button"
-            className="filter-chip ai-queue-button"
-            onClick={handleRunAiQueue}
-            disabled={aiQueueBusy || loading}
-            title={t.board.runAiQueueTitle}
-          >
-            {aiQueueBusy ? t.aiRoutine.running : t.board.runAiQueue}
-          </button>
-        )}
-        {aiQueueProjectId && (
+        {claudeSessionProjectId && (
           <button
             type="button"
             className="filter-chip ai-queue-button"
@@ -579,8 +554,8 @@ export function KanbanBoard({
             {t.claudeSession.open}
           </button>
         )}
-        {claudeSessionOpen && aiQueueProjectId && (
-          <ClaudeSessionModal projectId={aiQueueProjectId} onClose={() => setClaudeSessionOpen(false)} />
+        {claudeSessionOpen && claudeSessionProjectId && (
+          <ClaudeSessionModal projectId={claudeSessionProjectId} onClose={() => setClaudeSessionOpen(false)} />
         )}
         {onRefresh && (
           <button

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { claudeSessionHref } from "@my-planner/core";
-import { ApiRequestError, startClaudeSession } from "../api";
+import { Link } from "react-router-dom";
+import { ApiRequestError, getAiRoutines, startClaudeSession } from "../api";
 import { useI18n } from "../i18n";
 import { useToast } from "../lib/toast";
+import { settingsPath } from "../lib/routes";
 
 interface ClaudeSessionModalProps {
   projectId: string;
@@ -15,8 +17,9 @@ interface ClaudeSessionModalProps {
 }
 
 /**
- * Avvia una sessione interattiva di Claude Code con la routine del progetto
- * (solo admin). La conversazione avviene su claude.ai: qui si scrive solo la
+ * Avvia una sessione interattiva di Claude Code con la routine globale
+ * Sessione interattiva (solo admin); se non e' configurata rimanda alla
+ * pagina Impostazioni > Routine AI. La conversazione avviene su claude.ai: qui si scrive solo la
  * richiesta iniziale e si apre il link della sessione.
  */
 export function ClaudeSessionModal({ projectId, taskId, taskTitle, onClose }: ClaudeSessionModalProps) {
@@ -25,8 +28,22 @@ export function ClaudeSessionModal({ projectId, taskId, taskTitle, onClose }: Cl
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState<{ sessionUrl: string | null } | null>(null);
+  // null = verifica in corso (o non riuscita: si mostra il modulo e decide il server).
+  const [configured, setConfigured] = useState<boolean | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const trimmed = message.trim();
+
+  useEffect(() => {
+    let cancelled = false;
+    getAiRoutines()
+      .then((routines) => {
+        if (!cancelled) setConfigured(Boolean(routines.find((r) => r.step === "interactive")?.configured));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     textareaRef.current?.focus();
@@ -70,7 +87,21 @@ export function ClaudeSessionModal({ projectId, taskId, taskTitle, onClose }: Cl
       >
         <h2 id="claude-session-title">{t.claudeSession.title}</h2>
         {taskTitle && <p className="profile-hint send-back-task">{taskTitle}</p>}
-        {started ? (
+        {configured === false ? (
+          <>
+            <p role="status">
+              {t.claudeSession.notConfigured}{" "}
+              <Link to={settingsPath("ai-routines")} onClick={onClose}>
+                {t.claudeSession.configureLink}
+              </Link>
+            </p>
+            <div className="modal-actions">
+              <button type="button" onClick={onClose}>
+                {t.common.close}
+              </button>
+            </div>
+          </>
+        ) : started ? (
           <>
             <p role="status">{started.sessionUrl ? t.claudeSession.started : t.claudeSession.noUrl}</p>
             <div className="modal-actions">

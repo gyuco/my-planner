@@ -794,9 +794,7 @@ export function App() {
                   onRefresh={loadBoard}
                   doneCount={doneCount}
                   doneQuery={doneQuery}
-                  aiQueueProjectId={
-                    isAdmin && currentProject?.aiRoutineConfigured ? currentProject.id : null
-                  }
+                  claudeSessionProjectId={isAdmin && currentProject ? currentProject.id : null}
                   onTaskAi={isAdmin ? (task) => setAiTask({ id: task.id, title: task.title, projectId: task.projectId }) : undefined}
                 />
               </>
@@ -829,9 +827,7 @@ export function App() {
           onChanged={loadBoard}
           onOpenTask={handleOpenTask}
           isAdmin={isAdmin}
-          claudeSessionProjectId={
-            isAdmin && projects.find((p) => p.id === openTaskProjectId)?.aiRoutineConfigured ? openTaskProjectId : null
-          }
+          claudeSessionProjectId={isAdmin ? openTaskProjectId : null}
         />
       )}
 
@@ -839,9 +835,7 @@ export function App() {
         <TaskAiModal
           taskId={aiTask.id}
           taskTitle={aiTask.title}
-          claudeSessionProjectId={
-            projects.find((p) => p.id === aiTask.projectId)?.aiRoutineConfigured ? aiTask.projectId : null
-          }
+          claudeSessionProjectId={aiTask.projectId}
           onClose={() => setAiTask(null)}
           onSaved={() => loadBoard()}
         />

@@ -1,7 +1,17 @@
-import { useEffect, useState } from "react";
-import { AI_MAX_REJECTS, AI_NOTE_MAX_LENGTH, AI_NOTIFY_MODES, AI_STEPS, aiPendingStep, aiRunningStep, normalizeAiSteps } from "@my-planner/core";
-import type { AiNotifyMode, AiStep, Task } from "@my-planner/core";
-import { ApiRequestError, setTaskAi } from "../api";
+import { useEffect, useId, useState } from "react";
+import {
+  AI_MAX_REJECTS,
+  AI_NOTE_MAX_LENGTH,
+  AI_NOTIFY_MODES,
+  AI_STEPS,
+  GITHUB_PR_URL_PATTERN,
+  aiPendingStep,
+  aiRunningStep,
+  claudeSessionHref,
+  normalizeAiSteps,
+} from "@my-planner/core";
+import type { AiNotifyMode, AiStep, Task, TaskAi } from "@my-planner/core";
+import { ApiRequestError, dispatchAiTask, getTask, setTaskAi } from "../api";
 import { useI18n } from "../i18n";
 import { useToast } from "../lib/toast";
 import { Link } from "react-router-dom";
@@ -11,11 +21,78 @@ import { AiSessionLink } from "./AiSessionLink";
 interface TaskAiSectionProps {
   task: Task;
   isAdmin: boolean;
-  /** Progetto con routine configurata: l'admin puo' aprire una sessione Claude su questo task. */
+  /** Progetto del task: l'admin puo' aprire una sessione Claude (routine globale) su questo task. */
   claudeSessionProjectId?: string | null;
   /** Nella modal il titolo e' gia' nell'intestazione. */
   hideTitle?: boolean;
   onSaved: (task: Task) => void;
+}
+
+/**
+ * Lavoro dell'AI sul task: branch e PR del coder, storico degli avvii delle
+ * routine (passo, data, esito, link alla sessione). Uguale per admin e manager.
+ */
+function AiWorkInfo({ ai }: { ai: TaskAi }) {
+  const { t, formatDateTime } = useI18n();
+  const prHref = ai.prUrl && GITHUB_PR_URL_PATTERN.test(ai.prUrl) ? ai.prUrl : null;
+  const sessions = ai.sessions ?? [];
+  const sessionsTitleId = useId();
+  return (
+    <>
+      {(ai.branch || ai.prUrl) && (
+        <dl className="ai-work">
+          {ai.branch && (
+            <>
+              <dt>{t.taskAi.branch}</dt>
+              <dd>
+                <code>{ai.branch}</code>
+              </dd>
+            </>
+          )}
+          {ai.prUrl && (
+            <>
+              <dt>{t.taskAi.pr}</dt>
+              <dd>
+                {prHref ? (
+                  <a href={prHref} target="_blank" rel="noopener noreferrer">
+                    {prHref.replace(/^https:\/\/github\.com\//, "")}
+                  </a>
+                ) : (
+                  <span>{ai.prUrl}</span>
+                )}
+              </dd>
+            </>
+          )}
+        </dl>
+      )}
+      {sessions.length > 0 && (
+        <div className="ai-sessions">
+          <span className="field-label" id={sessionsTitleId}>
+            {t.taskAi.sessions}
+          </span>
+          <ul className="ai-sessions-list" aria-labelledby={sessionsTitleId}>
+            {sessions.map((session, i) => {
+              const href = claudeSessionHref(session.sessionUrl);
+              return (
+                <li key={`${session.firedAt}-${i}`}>
+                  <strong>{t.taskAi.sessionStep[session.step]}</strong>
+                  <span className="ai-hint">{formatDateTime(session.firedAt)}</span>
+                  <span className={`ai-session-outcome ai-session-outcome-${session.outcome ?? "open"}`}>
+                    {t.taskAi.outcome[session.outcome ?? "open"]}
+                  </span>
+                  {href && (
+                    <a href={href} target="_blank" rel="noopener noreferrer" title={t.taskAi.openSessionTitle}>
+                      {t.taskAi.sessionOpen}
+                    </a>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+    </>
+  );
 }
 
 /**
@@ -37,6 +114,7 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [claudeSessionOpen, setClaudeSessionOpen] = useState(false);
+  const [dispatching, setDispatching] = useState(false);
 
   useEffect(() => {
     setEnabled(task.ai?.enabled ?? false);
@@ -84,6 +162,7 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
         {!failure && !runningText && <p className="ai-pending">{pendingText}</p>}
         {runState}
         <AiSessionLink ai={ai} />
+        <AiWorkInfo ai={ai} />
         {ai.note && (
           <div className="ai-note-readonly">
             <span className="field-label">{t.taskAi.noteLabel}</span>
@@ -120,6 +199,22 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
       setError(err instanceof ApiRequestError ? err.message : t.taskAi.saveError);
     } finally {
       setSaving(false);
+    }
+  }
+
+  // Avvio manuale della routine del passo in attesa (anche con una sessione gia' aperta).
+  async function handleDispatch() {
+    setDispatching(true);
+    setError(null);
+    try {
+      const res = await dispatchAiTask(task.id);
+      if (res.fired) toast.success(t.taskAi.dispatched);
+      else toast.error(t.taskAi.notDispatched.replace("{reason}", res.reason ?? "?"));
+      onSaved(await getTask(task.id));
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : t.taskAi.dispatchError);
+    } finally {
+      setDispatching(false);
     }
   }
 
@@ -237,6 +332,12 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
       )}
       {ai?.enabled && runState}
       {ai?.enabled && <AiSessionLink ai={ai} />}
+      {ai && <AiWorkInfo ai={ai} />}
+      {ai?.enabled && !failure && (
+        <button type="button" onClick={handleDispatch} disabled={dispatching} title={t.taskAi.dispatchTitle} aria-busy={dispatching}>
+          {dispatching ? t.taskAi.dispatching : t.taskAi.dispatch}
+        </button>
+      )}
       {failure && (
         <button type="button" onClick={handleResume} disabled={saving}>
           {t.taskAi.resume}

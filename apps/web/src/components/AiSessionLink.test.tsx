@@ -13,8 +13,17 @@ const baseAi: TaskAi = {
   watcherName: null,
   note: null,
   running: null,
-  dispatch: { step: "coder", at: "2026-12-06T01:05:26.092Z", sessionUrl: "https://claude.ai/code/cse_01JKaT9byoMiyGD3256Qtavd" },
+  sessions: [
+    {
+      step: "coder",
+      firedAt: "2026-12-06T01:05:26.092Z",
+      sessionUrl: "https://claude.ai/code/cse_01JKaT9byoMiyGD3256Qtavd",
+      outcome: null,
+      closedAt: null,
+    },
+  ],
 };
+const session = baseAi.sessions![0];
 
 function renderLink(ai: TaskAi | null | undefined) {
   return render(
@@ -37,7 +46,7 @@ describe("AiSessionLink", () => {
     expect(link.getAttribute("href")).toBe("https://claude.ai/code/session_01JKaT9byoMiyGD3256Qtavd");
     expect(link.getAttribute("target")).toBe("_blank");
     expect(link.getAttribute("rel")).toBe("noopener noreferrer");
-    // Passo e orario del dispatch.
+    // Passo e orario dell'ultimo avvio.
     expect(screen.getByText(/coder · /i)).toBeTruthy();
     expect(screen.queryByText(/in corso/i)).toBeNull();
   });
@@ -47,12 +56,12 @@ describe("AiSessionLink", () => {
     expect(screen.getByText(/in corso/i)).toBeTruthy();
   });
 
-  it("non mostra nulla senza dispatch o con sessionUrl vuoto", () => {
-    const { container, rerender } = renderLink({ ...baseAi, dispatch: null });
+  it("non mostra nulla senza sessioni o con sessionUrl vuoto", () => {
+    const { container, rerender } = renderLink({ ...baseAi, sessions: [] });
     expect(container.textContent).toBe("");
     rerender(
       <LanguageProvider>
-        <AiSessionLink ai={{ ...baseAi, dispatch: { step: "coder", at: baseAi.dispatch!.at, sessionUrl: "" } }} />
+        <AiSessionLink ai={{ ...baseAi, sessions: [{ ...session, sessionUrl: "" }] }} />
       </LanguageProvider>,
     );
     expect(container.textContent).toBe("");
@@ -67,7 +76,7 @@ describe("AiSessionLink", () => {
   it("non rende cliccabile una URL fuori da https://claude.ai/", () => {
     const { container } = renderLink({
       ...baseAi,
-      dispatch: { step: "coder", at: baseAi.dispatch!.at, sessionUrl: "https://evil.example/code/session_01X" },
+      sessions: [{ ...session, sessionUrl: "https://evil.example/code/session_01X" }],
     });
     expect(screen.queryByRole("link")).toBeNull();
     expect(container.querySelector("a")).toBeNull();

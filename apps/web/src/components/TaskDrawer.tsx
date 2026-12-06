@@ -52,7 +52,7 @@ interface TaskDrawerProps {
   onOpenTask: (taskId: string) => void;
   /** Solo gli admin modificano la gestione AI (gli altri la vedono in sola lettura). */
   isAdmin?: boolean;
-  /** Progetto del task con routine AI configurata: mostra "Apri sessione Claude su questa task" (solo admin). */
+  /** Progetto del task: mostra "Apri sessione Claude su questa task" (solo admin, routine globale). */
   claudeSessionProjectId?: string | null;
 }
 

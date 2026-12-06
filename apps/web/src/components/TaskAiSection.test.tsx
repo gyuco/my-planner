@@ -1,0 +1,118 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import type { Task, TaskAi } from "@my-planner/core";
+import { LanguageProvider } from "../i18n";
+import { LOCALE_STORAGE_KEY } from "../i18n/config";
+import { ToastProvider } from "../lib/toast";
+
+const api = vi.hoisted(() => ({ dispatchAiTask: vi.fn(), getTask: vi.fn() }));
+vi.mock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../api")>()), ...api }));
+
+import { TaskAiSection } from "./TaskAiSection";
+
+const ai: TaskAi = {
+  enabled: true,
+  steps: ["triage", "coder", "reviewer"],
+  notify: "end",
+  watcherId: null,
+  watcherName: null,
+  note: null,
+  running: null,
+  rejectCount: 0,
+  failure: null,
+  branch: "claude/t1",
+  prUrl: "https://github.com/gyuco/mia/pull/7",
+  sessions: [
+    { step: "reviewer", sessionUrl: "https://claude.ai/code/session_03", firedAt: "2026-12-06T12:00:00.000Z", outcome: null, closedAt: null },
+    {
+      step: "coder",
+      sessionUrl: "https://claude.ai/code/cse_02",
+      firedAt: "2026-12-06T11:00:00.000Z",
+      outcome: "completed",
+      closedAt: "2026-12-06T11:30:00.000Z",
+    },
+    { step: "interactive", sessionUrl: null, firedAt: "2026-12-06T10:00:00.000Z", outcome: "interactive", closedAt: "2026-12-06T10:00:00.000Z" },
+  ],
+};
+
+const task = (extra: Partial<TaskAi> = {}): Task =>
+  ({ id: "t1", projectId: "p1", title: "Login rotto", status: "testing", ai: { ...ai, ...extra } }) as unknown as Task;
+
+function renderSection(t: Task, isAdmin: boolean, onSaved = vi.fn()) {
+  return render(
+    <MemoryRouter>
+      <LanguageProvider>
+        <ToastProvider>
+          <TaskAiSection task={t} isAdmin={isAdmin} onSaved={onSaved} />
+        </ToastProvider>
+      </LanguageProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe("TaskAiSection: branch, PR, storico sessioni, Avvia ora", () => {
+  beforeEach(() => localStorage.setItem(LOCALE_STORAGE_KEY, "it"));
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  for (const isAdmin of [true, false]) {
+    it(`mostra branch, link alla PR e storico delle sessioni (${isAdmin ? "admin" : "manager"})`, () => {
+      renderSection(task(), isAdmin);
+      expect(screen.getByText("claude/t1")).toBeTruthy();
+      const pr = screen.getByRole("link", { name: /pull\/7/ });
+      expect(pr.getAttribute("href")).toBe("https://github.com/gyuco/mia/pull/7");
+      expect(pr.getAttribute("target")).toBe("_blank");
+      expect(pr.getAttribute("rel")).toBe("noopener noreferrer");
+
+      const history = screen.getByRole("list", { name: "Storico sessioni" });
+      const rows = within(history).getAllByRole("listitem");
+      expect(rows).toHaveLength(3);
+      expect(rows[0].textContent).toContain("Reviewer");
+      expect(rows[0].textContent).toContain("aperta");
+      expect(rows[1].textContent).toContain("Coder");
+      expect(rows[1].textContent).toContain("completata");
+      expect(within(rows[1]).getByRole("link").getAttribute("href")).toBe("https://claude.ai/code/session_02");
+      expect(rows[2].textContent).toContain("Sessione interattiva");
+      expect(within(rows[2]).queryByRole("link")).toBeNull();
+    });
+  }
+
+  it("senza branch, PR e sessioni non mostra quelle righe", () => {
+    renderSection(task({ branch: null, prUrl: null, sessions: [] }), true);
+    expect(screen.queryByText("Branch")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Storico sessioni" })).toBeNull();
+  });
+
+  it("una PR fuori da GitHub non diventa un link", () => {
+    renderSection(task({ prUrl: "https://evil.example/pull/7" }), true);
+    expect(screen.queryByRole("link", { name: /pull\/7/ })).toBeNull();
+  });
+
+  it("Avvia ora solo per l'admin: avvia la routine del task e ricarica il task", async () => {
+    const reloaded = task({ sessions: [] });
+    api.dispatchAiTask.mockResolvedValue({ fired: true, taskId: "t1", step: "reviewer", sessionUrl: null, reason: null });
+    api.getTask.mockResolvedValue(reloaded);
+    const onSaved = vi.fn();
+    renderSection(task(), true, onSaved);
+    fireEvent.click(screen.getByRole("button", { name: "Avvia ora" }));
+    await waitFor(() => expect(api.dispatchAiTask).toHaveBeenCalledWith("t1"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(reloaded));
+    expect(await screen.findByText(/Routine avviata/)).toBeTruthy();
+
+    cleanup();
+    renderSection(task(), false);
+    expect(screen.queryByRole("button", { name: "Avvia ora" })).toBeNull();
+  });
+
+  it("Avvia ora senza avvio: mostra il motivo", async () => {
+    api.dispatchAiTask.mockResolvedValue({ fired: false, taskId: "t1", step: "reviewer", sessionUrl: null, reason: "Routine Reviewer non configurata" });
+    api.getTask.mockResolvedValue(task());
+    renderSection(task(), true);
+    fireEvent.click(screen.getByRole("button", { name: "Avvia ora" }));
+    expect(await screen.findByText(/Routine Reviewer non configurata/)).toBeTruthy();
+  });
+});

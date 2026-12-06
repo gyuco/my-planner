@@ -118,7 +118,10 @@ export function TaskCard({
   // Un parent in uno stato personalizzato (es. bloqueante) e' una scelta
   // esplicita: nessun suggerimento di allineamento.
   // Link alla sessione Claude solo mentre un passo AI e' in corso (e solo verso https://claude.ai/code/...).
-  const runningSessionHref = aiRunningStep(task) ? claudeSessionHref(task.ai?.dispatch?.sessionUrl) : null;
+  const runningStep = aiRunningStep(task);
+  const runningSessionHref = runningStep
+    ? claudeSessionHref(task.ai?.sessions?.find((s) => s.step === runningStep)?.sessionUrl)
+    : null;
   const statusMismatch = suggestedStatus !== null && isBaseStatus(task.status) && suggestedStatus !== task.status;
 
   return (

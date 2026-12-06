@@ -15,7 +15,14 @@ function task(ai: BoardTask["ai"]): BoardTask {
   } as unknown as BoardTask;
 }
 
-const dispatch = { step: "coder" as const, at: "2026-12-06T01:05:26.092Z", sessionUrl: "https://claude.ai/code/cse_01X" };
+const session = {
+  step: "coder" as const,
+  firedAt: "2026-12-06T01:05:26.092Z",
+  sessionUrl: "https://claude.ai/code/cse_01X",
+  outcome: null,
+  closedAt: null,
+};
+const sessions = [session];
 const base = { enabled: true, steps: ["coder" as const], notify: "end" as const, watcherId: null, watcherName: null, note: null };
 
 function renderCard(t: BoardTask) {
@@ -30,21 +37,21 @@ describe("TaskCard: link alla sessione Claude", () => {
   afterEach(cleanup);
 
   it("mostra il link alla sessione quando un passo AI e' in corso", () => {
-    const { container } = renderCard(task({ ...base, dispatch, running: { step: "coder", startedAt: new Date().toISOString() } }));
+    const { container } = renderCard(task({ ...base, sessions, running: { step: "coder", startedAt: new Date().toISOString() } }));
     const link = container.querySelector("a.task-card-session");
     expect(link?.getAttribute("href")).toBe("https://claude.ai/code/session_01X");
     expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
   it("nessun link senza passo in corso o con host non valido", () => {
-    const { container, rerender } = renderCard(task({ ...base, dispatch, running: null }));
+    const { container, rerender } = renderCard(task({ ...base, sessions, running: null }));
     expect(container.querySelector("a.task-card-session")).toBeNull();
     rerender(
       <LanguageProvider>
         <TaskCard
           task={task({
             ...base,
-            dispatch: { ...dispatch, sessionUrl: "https://evil.example/code/session_01X" },
+            sessions: [{ ...session, sessionUrl: "https://evil.example/code/session_01X" }],
             running: { step: "coder", startedAt: new Date().toISOString() },
           })}
         />
