@@ -18,7 +18,7 @@ import {
 } from "@my-planner/core";
 import { prisma } from "../lib/prisma.js";
 import { emitEvent } from "./activityService.js";
-import { addComment, computeBlockedByOpenCount, getTask, moveTask, updateTask } from "./taskService.js";
+import { addComment, computeBlockedByOpenCount, getTask, moveTask, taskAiPipeline, updateTask } from "./taskService.js";
 import { SYSTEM_ACTOR, type Actor } from "./notificationService.js";
 
 /**
@@ -152,10 +152,22 @@ export async function listAiQueue(projectIds: string[] | undefined, step?: AiSte
     orderBy: { createdAt: "asc" },
   });
   const now = Date.now();
-  const candidates = tasks
+  const all = tasks
     .filter((t) => !isRunFresh(t, now))
     .map((t) => ({ task: t, step: stepForStatus(t) }))
     .filter((c): c is { task: (typeof tasks)[number]; step: AiStep } => c.step !== null && (!step || c.step === step));
+  // Un passo manual entra in coda solo dopo Avvia (sessione aperta di quel passo).
+  const manual = all.filter((c) => taskAiPipeline(c.task)[c.step] === "manual");
+  const started = manual.length
+    ? await prisma.aiSession.findMany({
+        where: { taskId: { in: manual.map((c) => c.task.id) }, outcome: null },
+        select: { taskId: true, step: true },
+      })
+    : [];
+  const startedKeys = new Set(started.map((s) => `${s.taskId}:${s.step}`));
+  const candidates = all.filter(
+    (c) => taskAiPipeline(c.task)[c.step] !== "manual" || startedKeys.has(`${c.task.id}:${c.step}`),
+  );
 
   const blocked = await computeBlockedByOpenCount(candidates.filter((c) => c.step === "coder").map((c) => c.task.id));
   return candidates
@@ -488,12 +500,15 @@ export async function takeOverAiTask(taskId: string, userId: string, actor: Acto
   const steps = stepsOf(task);
   const remaining = steps.filter((s) => s !== step);
   const enabled = task.aiEnabled && remaining.length > 0;
+  // Il passo bloccato passa a off (lo fa l'umano); gli altri tengono la modalita'.
+  const pipeline = { ...taskAiPipeline(task), ...(step ? { [step]: "off" as const } : {}) };
 
   await prisma.task.update({
     where: { id: taskId },
     data: {
       aiEnabled: enabled,
       aiSteps: remaining.join(","),
+      aiPipeline: JSON.stringify(pipeline),
       aiFailedAt: null,
       aiFailReason: null,
       aiFailStep: null,

@@ -222,6 +222,7 @@ Path sconosciuti o progetti non accessibili/archiviati → redirect al primo pro
 - Body: `{ "name"?: string }` (rinomina; unico campo modificabile oltre archive)
 - 200: `Project` aggiornato
 - 404 `NOT_FOUND`
+- Repository e preset AI del progetto (lotto D): vedi "Modalità dei passi, preset e più repository" in §4.
 
 ### `POST /projects/:projectId/archive`
 - Auth: JWT, solo admin (manager anche con accesso al progetto → 403 `FORBIDDEN`)
@@ -334,7 +335,8 @@ Gestione AI del task: il task viene lavorato da un modello nei passi scelti, ogn
 
 ### `POST /tasks/:taskId/ai/dispatch` (solo admin)
 Avvia subito la routine globale del passo in attesa del task ("Avvia ora" nella scheda), anche se c'è già una sessione aperta per quel passo.
-- Nessun body. 200: `AiDispatchResult` = `{ fired: boolean, taskId, step: "triage"|"coder"|"reviewer"|null, sessionUrl: string|null, reason: string|null }`. Quando non avvia, `fired: false` e `reason` spiega perché (task non gestito da AI, progetto archiviato, task bloccato, nessun passo in attesa, passo già in corso, coder bloccato da dipendenze, `Routine <Passo> non configurata`, errore della chiamata alla routine).
+- Body facoltativo: `{ force?: boolean }` (`AiDispatchInput`). Partono i passi `auto` e `manual` (pulsante **Avvia**), mai gli `off`. `force` omesso o `true` ("Avvia ora") riavvia anche con una sessione già aperta per quel passo; `force: false` ("Avvia" di un passo `manual`) parte solo se non c'è già una sessione aperta (altrimenti `fired: false` con il motivo).
+- 200: `AiDispatchResult` = `{ fired: boolean, taskId, step: "triage"|"coder"|"reviewer"|null, sessionUrl: string|null, reason: string|null }`. Quando non avvia, `fired: false` e `reason` spiega perché (task non gestito da AI, progetto archiviato, task bloccato, nessun passo in attesa, passo già in corso, coder bloccato da dipendenze, `Routine <Passo> non configurata`, errore della chiamata alla routine).
 - Coder o reviewer su un progetto senza repository: il task viene bloccato (causa `no_repo`, `ai.failed`) con il motivo e `fired: false`.
 - 403 `FORBIDDEN` per i non admin, 404 `NOT_FOUND` se il task non esiste o non è accessibile.
 
@@ -348,6 +350,16 @@ Avvia subito la routine globale del passo in attesa del task ("Avvia ora" nella 
 ### `POST /tasks/:taskId/ai/take-over` (solo admin)
 "Prendo io": azzera il blocco, toglie il passo bloccato da `ai.steps` del task (se era l'unico, `ai.enabled` diventa `false`) e assegna il task all'utente corrente (evento `task.assigned`). Il task resta nella colonna in cui si trova; nessun avvio di routine.
 - Nessun body. 200: `Task`. 400 `VALIDATION_ERROR` se il task non è bloccato; 403 per i non admin; 404 `NOT_FOUND`.
+
+### Modalità dei passi, preset e più repository (lotto D)
+- **Modalità**: ogni task ha `ai.pipeline: AiPipeline` = `{ triage, coder, reviewer }`, ognuno `"auto" | "manual" | "off"` (`AI_STEP_MODES`). `auto` = la routine parte da sola quando il task entra nella colonna del passo; `manual` = parte solo con **Avvia** (`POST /tasks/:taskId/ai/dispatch`); `off` = il passo lo fa un umano (nessuna routine, nemmeno con Avvia). `ai.steps` resta: sono i passi non `off`. I task esistenti sono migrati da `aiSteps` (passi presenti → `auto`, assenti → `off`).
+- `PUT /tasks/:taskId/ai` accetta `pipeline?: AiPipeline` (prevale su `steps`; con `enabled: true` almeno un passo non `off`, altrimenti 400 `VALIDATION_ERROR`). Con il solo `steps` (API precedente) i passi presenti tengono la modalità già scelta se non è `off` (altrimenti `auto`), gli assenti diventano `off`. Senza `pipeline` né `steps` vale la configurazione salvata; un task mai configurato che si attiva eredita il **preset predefinito del progetto** (`Project.aiPreset`, `full` se non scelto). Il log attività (`field: "ai"`) registra solo i passi non `off`.
+- **Preset** (`AI_PRESETS` / `AI_PRESET_PIPELINES` in `@my-planner/core`): `full` Completo fino a Done (auto/auto/auto), `full_approval` Completo con approvazione (auto/manual/auto), `triage_only` Solo analisi (auto/off/off), `coder_only` Solo coding (off/auto/off), `reviewer_only` Solo review (off/off/auto), `triage_review` Analisi + review (auto/off/auto). `aiPresetOf(pipeline)` restituisce il preset o `null` (personalizzata).
+- **Regola di avvio** (`dispatchTask`): l'avvio automatico (cambio di stato o della gestione AI, `queueAiDispatch`) parte solo per un passo `auto` (per `manual` `reason`: `Passo <Passo> in modalita' manuale: avvialo con Avvia`); Avvia (`manual: true`) per `auto` e `manual`; `force: true` ignora la modalità e la sessione già aperta (gancio per i riavvii decisi dal server su azione umana, come la risposta a una domanda del triage). `list_ai_tasks` non restituisce un passo `manual` finché non è stato avviato con Avvia (sessione aperta di quel passo). **Prendo io** imposta su `off` il passo bloccato.
+- **Payload delle routine** dei passi: aggiunge `pipeline` (`{ triage, coder, reviewer }`) e `prFromAiCoder` (boolean). `repos` contiene tutti i repository del progetto, il primary per primo: `[{ repo: "owner/name", url, baseBranch: "develop", primary }]`; i non primary sono in sola lettura per gli agenti. Anche il payload della sessione interattiva include tutti i repository.
+- **PR del coder AI**: `ai.prFromAiCoder` (REST, `get_task`) e `prFromAiCoder` nel payload sono `true` quando il task ha una PR, il branch registrato dal coder è `claude/<taskId>` e `pipeline.coder` non è `off`; altrimenti la PR è umana (il reviewer applica la verifica dell'ordine dei commit TDD solo alle PR del coder AI).
+- **Più repository**: `Project.repos: ProjectRepo[]` = `[{ repo: "owner/name", primary: boolean }]` (max 10, `PROJECT_REPOS_MAX`), esattamente uno `primary` (o nessun repo); `repoUrl` resta ed è sempre `https://github.com/<primary>` (`null` senza repo). I progetti esistenti sono migrati da `repoUrl` (diventa l'unico repo, primary). `PATCH /projects/:projectId` (solo admin) accetta `repos?: ProjectRepo[]` (ogni repo come `repoUrl`: `owner/name` o URL GitHub, normalizzato in `owner/name`; doppioni o primary diversi da uno → 400 `VALIDATION_ERROR`; `[]` toglie tutti i repository) e `aiPreset?: AiPreset | null` (valore fuori da `AI_PRESETS` → 400). Il solo `repoUrl` (API precedente) sostituisce il primary e tiene gli altri; `repoUrl: null` toglie tutti i repository. `Project` (REST `GET /projects`, `PATCH`, MCP `list_projects`) espone `repos` e `aiPreset`.
+- **MCP**: `get_task` espone `ai.pipeline` e `ai.prFromAiCoder`; `list_projects` espone `repos` e `aiPreset`; il prompt `work_ai_queue` elenca gli altri repository del progetto come sola lettura e spiega `ai.pipeline` e `ai.prFromAiCoder`.
 
 ### `POST /tasks/:taskId/move`
 - Body: `{ "status": "draft"|"todo"|"in_progress"|"testing"|"done"|<stato personalizzato>, "position"?: number }` (vedi §3 Stati personalizzati)

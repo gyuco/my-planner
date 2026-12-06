@@ -15,7 +15,8 @@ import { prisma } from "../lib/prisma.js";
 import { decryptSecret, encryptSecret } from "../lib/secretBox.js";
 import { runInBackground } from "../lib/email/provider.js";
 import { blockedStepOf, markAiStepFailed } from "./aiService.js";
-import { computeBlockedByOpenCount, normalizeAiNote } from "./taskService.js";
+import { computeBlockedByOpenCount, normalizeAiNote, prFromAiCoder, taskAiPipeline } from "./taskService.js";
+import { parseProjectRepos } from "./projectSerializer.js";
 import { publishBoardChange } from "../lib/realtime.js";
 import { ROUTINE_PROMPTS } from "./routinePrompts.js";
 import { SYSTEM_ACTOR, type RecordTaskEventInput } from "./notificationService.js";
@@ -185,11 +186,15 @@ async function fireRoutine(routine: RoutineRow, text: string): Promise<FireResul
   return { ok: true, sessionUrl, firedAt };
 }
 
-/** Repository del payload: dal repoUrl del progetto (un solo repo, primary, base develop). */
-function payloadRepos(repoUrl: string | null) {
-  const match = repoUrl?.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)$/);
-  if (!match) return [];
-  return [{ repo: match[1], url: repoUrl, baseBranch: BASE_BRANCH, primary: true }];
+/**
+ * Repository del payload: tutti quelli del progetto (Project.repos, o il
+ * repoUrl se la colonna e' vuota), il primary per primo, base develop. I non
+ * primary gli agenti li leggono soltanto.
+ */
+function payloadRepos(project: { repos?: string | null; repoUrl: string | null }) {
+  return parseProjectRepos(project.repos, project.repoUrl)
+    .sort((a, b) => Number(b.primary) - Number(a.primary))
+    .map((r) => ({ repo: r.repo, url: `https://github.com/${r.repo}`, baseBranch: BASE_BRANCH, primary: r.primary }));
 }
 
 function payloadText(header: string, data: unknown): string {
@@ -201,7 +206,7 @@ type TaskWithProject = NonNullable<Awaited<ReturnType<typeof loadTask>>>;
 async function loadTask(taskId: string) {
   return prisma.task.findUnique({
     where: { id: taskId },
-    include: { project: { select: { id: true, name: true, repoUrl: true, archived: true } } },
+    include: { project: { select: { id: true, name: true, repoUrl: true, repos: true, archived: true } } },
   });
 }
 
@@ -225,7 +230,9 @@ export function buildStepPayload(
     note: options.note ?? task.aiNote ?? null,
     branch: task.aiBranch ?? null,
     prUrl: task.aiPrUrl ?? null,
-    repos: payloadRepos(task.project.repoUrl),
+    pipeline: taskAiPipeline(task),
+    prFromAiCoder: prFromAiCoder(task, taskAiPipeline(task)),
+    repos: payloadRepos(task.project),
   });
 }
 
@@ -235,8 +242,20 @@ export function buildStepPayload(
  * Non avvia nulla (e lo dice in `reason`) se il task non e' lavorabile o se
  * la routine del passo non e' configurata. Coder e reviewer su un progetto
  * senza repository fermano il passo con NO_REPO_FAIL_REASON.
+ *
+ * Modalita' del passo (ai.pipeline):
+ *  - senza opzioni (avvio automatico, queueAiDispatch): solo i passi `auto`;
+ *  - `manual: true` (pulsante Avvia): passi `auto` e `manual`;
+ *  - `force: true`: ignora la modalita' (auto o manual) e la sessione gia'
+ *    aperta. Gancio per i riavvii decisi dal server su azione umana, per
+ *    esempio la risposta a una domanda del triage, che riavvia il triage
+ *    anche se e' `manual`.
+ * Un passo `off` non e' un passo AI del task e non parte mai.
  */
-export async function dispatchTask(taskId: string, options: { force?: boolean } = {}): Promise<AiDispatchResult> {
+export async function dispatchTask(
+  taskId: string,
+  options: { force?: boolean; manual?: boolean } = {},
+): Promise<AiDispatchResult> {
   const task = await loadTask(taskId);
   if (!task) throw new ApiErrorException("NOT_FOUND", "Task non trovato");
   const result = (step: AiStep | null, reason: string): AiDispatchResult => ({
@@ -252,6 +271,9 @@ export async function dispatchTask(taskId: string, options: { force?: boolean } 
   if (task.aiFailedAt) return result(null, `Percorso AI fermato: ${task.aiFailReason ?? ""}`.trim());
   const step = normalizeAiSteps(task.aiSteps.split(",")).find((s) => AI_STEP_STATUS[s] === task.status) ?? null;
   if (!step) return result(null, "Nessun passo AI in attesa nella colonna corrente");
+  if (taskAiPipeline(task)[step] === "manual" && !options.manual && !options.force) {
+    return result(step, `Passo ${STEP_LABEL[step]} in modalita' manuale: avvialo con Avvia`);
+  }
   if (task.aiRunStep && task.aiRunStartedAt && Date.now() - task.aiRunStartedAt.getTime() < AI_RUN_TTL_MS) {
     return result(step, `Passo ${task.aiRunStep} gia' in corso su questo task`);
   }
@@ -393,7 +415,7 @@ export async function startInteractiveSession(
     note: task?.aiNote ?? null,
     branch: task?.aiBranch ?? null,
     prUrl: task?.aiPrUrl ?? null,
-    repos: payloadRepos(project.repoUrl),
+    repos: payloadRepos(project),
     request: input.message.trim(),
   });
 

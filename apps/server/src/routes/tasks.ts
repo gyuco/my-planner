@@ -30,6 +30,7 @@ import {
   sendBackTaskInputSchema,
   taskAiInputSchema,
   aiRetryInputSchema,
+  aiDispatchInputSchema,
   dependencyInputSchema,
   commentInputSchema,
   createSubtasksInputSchema,
@@ -72,14 +73,16 @@ export async function taskRoutes(app: FastifyInstance) {
     return setTaskAi(taskId, body, user.id, userActor(user));
   });
 
-  // Avvio manuale della routine del passo in attesa (solo admin): riavvia
+  // Avvio manuale della routine del passo in attesa (solo admin): passi auto
+  // e manual (Avvia), mai off. force (default true, "Avvia ora") riavvia
   // anche con una sessione gia' aperta.
   app.post("/tasks/:taskId/ai/dispatch", { onRequest: [app.authenticate] }, async (req) => {
     const { taskId } = req.params as { taskId: string };
     const user = (req as any).authUser;
     assertAdmin(user);
     await assertTaskAccess(user, taskId);
-    return dispatchTask(taskId, { force: true });
+    const { force } = aiDispatchInputSchema.parse(req.body ?? {});
+    return dispatchTask(taskId, { manual: true, force: force ?? true });
   });
 
   // Sblocco di un task AI bloccato (solo admin): Rilancia lo stesso passo con

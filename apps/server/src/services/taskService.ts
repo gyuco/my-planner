@@ -4,8 +4,18 @@ import {
   AI_NOTIFY_MODES,
   AI_SESSIONS_LIMIT,
   AI_STEPS,
+  AI_DEFAULT_PRESET,
+  AI_PIPELINE_OFF,
+  AI_PRESET_PIPELINES,
   ApiErrorException,
+  aiBranchName,
+  aiPipelineFromSteps,
+  aiPipelineSteps,
   normalizeAiSteps,
+  parseAiPipeline,
+  type AiPipeline,
+  type AiPreset,
+  type ProjectRepo,
   type AiBlock,
   type AiBlockCause,
   type AiStep,
@@ -23,7 +33,7 @@ import {
   toSessionUrl,
 } from "@my-planner/core";
 import { prisma } from "../lib/prisma.js";
-import { serializeProject } from "./projectSerializer.js";
+import { parseAiPreset, parseProjectRepos, serializeProject } from "./projectSerializer.js";
 import { getAttachmentStorage } from "../lib/attachmentStorage/provider.js";
 import { parseEventData, SYSTEM_ACTOR, type Actor } from "./notificationService.js";
 import { emitEvent } from "./activityService.js";
@@ -106,8 +116,28 @@ function serializeAiBlock(task: any): AiBlock | null {
   };
 }
 
+/**
+ * Modalita' dei passi salvate (aiPipeline), allineate ad aiSteps: un passo
+ * fuori da aiSteps e' off; se il JSON manca o non e' valido, i passi di
+ * aiSteps valgono auto.
+ */
+export function taskAiPipeline(task: { aiSteps?: string | null; aiPipeline?: string | null }): AiPipeline {
+  const steps = normalizeAiSteps(String(task.aiSteps ?? "").split(","));
+  const saved = parseAiPipeline(task.aiPipeline);
+  return aiPipelineFromSteps(steps, saved ?? AI_PIPELINE_OFF);
+}
+
+/** La PR del task e' del coder AI: branch claude/<taskId> registrato dal coder e coder non off. */
+export function prFromAiCoder(
+  task: { id: string; aiBranch?: string | null; aiPrUrl?: string | null },
+  pipeline: AiPipeline,
+): boolean {
+  return Boolean(task.aiPrUrl && task.aiBranch === aiBranchName(task.id) && pipeline.coder !== "off");
+}
+
 /** Campi AI grezzi del DB -> oggetto `ai` dell'API (vedi TaskAi in core). */
 function serializeAi(task: any): TaskAi {
+  const pipeline = taskAiPipeline(task);
   return {
     enabled: Boolean(task.aiEnabled),
     steps: normalizeAiSteps(String(task.aiSteps ?? "").split(",")),
@@ -131,6 +161,8 @@ function serializeAi(task: any): TaskAi {
       outcome: s.outcome ?? null,
       closedAt: s.closedAt ? new Date(s.closedAt).toISOString() : null,
     })),
+    pipeline,
+    prFromAiCoder: prFromAiCoder(task, pipeline),
   };
 }
 
@@ -140,10 +172,10 @@ function serializeTask(task: any): any {
     aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiNote,
     aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason,
     aiFailStep, aiFailCause, aiRunRevokedAt,
-    aiBranch, aiPrUrl, aiSessions,
+    aiBranch, aiPrUrl, aiSessions, aiPipeline,
     ...rest
   } = task;
-  void [aiFailStep, aiFailCause, aiRunRevokedAt];
+  void [aiFailStep, aiFailCause, aiRunRevokedAt, aiPipeline];
   void [aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason];
   void [aiBranch, aiPrUrl, aiSessions, aiNote];
   const out: any = { ...rest, tags: tagsToArray(tags ?? "") };
@@ -268,20 +300,67 @@ export function normalizeRepoUrl(value: string | null | undefined): string | nul
   return `https://github.com/${m[1]}/${m[2]}`;
 }
 
+/**
+ * Repository del progetto validati: ogni repo normalizzato in owner/name,
+ * nessun doppione, esattamente un primary (o nessun repo).
+ */
+function normalizeProjectRepos(input: ProjectRepo[]): ProjectRepo[] {
+  const repos = input.map((r) => ({
+    repo: normalizeRepoUrl(r.repo)?.replace(/^https:\/\/github\.com\//, "") ?? "",
+    primary: r.primary === true,
+  }));
+  if (repos.some((r) => !r.repo)) {
+    throw new ApiErrorException("VALIDATION_ERROR", "Repository non valido: usa https://github.com/owner/repo oppure owner/repo");
+  }
+  const names = repos.map((r) => r.repo.toLowerCase());
+  if (new Set(names).size !== names.length) throw new ApiErrorException("VALIDATION_ERROR", "Repository ripetuto");
+  if (repos.length > 0 && repos.filter((r) => r.primary).length !== 1) {
+    throw new ApiErrorException("VALIDATION_ERROR", "Scegli un solo repository principale (primary)");
+  }
+  return repos;
+}
+
+/**
+ * Aggiorna il progetto. `repos` (tutti i repository) prevale su `repoUrl`;
+ * repoUrl resta sempre il primary. Il solo `repoUrl` (API precedente)
+ * sostituisce il primary e tiene gli altri; null toglie tutti i repository.
+ */
 export async function updateProject(
   projectId: string,
-  input: { name?: string; repoUrl?: string | null; groupName?: string | null },
+  input: {
+    name?: string;
+    repoUrl?: string | null;
+    groupName?: string | null;
+    repos?: ProjectRepo[];
+    aiPreset?: AiPreset | null;
+  },
 ) {
-  await getProjectOrThrow(projectId);
-  const data: { name?: string; repoUrl?: string | null; groupName?: string | null } = {};
+  const project = await getProjectOrThrow(projectId);
+  const data: { name?: string; repoUrl?: string | null; groupName?: string | null; repos?: string; aiPreset?: string | null } = {};
   if (input.name !== undefined) {
     if (input.name.trim().length === 0 || input.name.length > 200) {
       throw new ApiErrorException("VALIDATION_ERROR", "Il nome del progetto deve avere tra 1 e 200 caratteri");
     }
     data.name = input.name;
   }
-  if (input.repoUrl !== undefined) {
+  if (input.repos !== undefined) {
+    const repos = normalizeProjectRepos(input.repos);
+    const primary = repos.find((r) => r.primary);
+    data.repos = JSON.stringify(repos);
+    data.repoUrl = primary ? `https://github.com/${primary.repo}` : null;
+  } else if (input.repoUrl !== undefined) {
     data.repoUrl = normalizeRepoUrl(input.repoUrl);
+    const primary = data.repoUrl?.replace(/^https:\/\/github\.com\//, "") ?? null;
+    const others = parseProjectRepos(project.repos, project.repoUrl).filter(
+      (r) => !r.primary && r.repo.toLowerCase() !== primary?.toLowerCase(),
+    );
+    data.repos = JSON.stringify(primary ? [{ repo: primary, primary: true }, ...others] : []);
+  }
+  if (input.aiPreset !== undefined) {
+    if (input.aiPreset !== null && !parseAiPreset(input.aiPreset)) {
+      throw new ApiErrorException("VALIDATION_ERROR", "Preset AI non valido");
+    }
+    data.aiPreset = input.aiPreset;
   }
   if (input.groupName !== undefined) {
     // Spazi multipli compattati: "Prodotto  X" e "Prodotto X" sono lo stesso gruppo.
@@ -654,7 +733,21 @@ export async function setTaskAi(taskId: string, input: TaskAiInput, watcherId: s
   const existing = await prisma.task.findUnique({ where: { id: taskId }, include: TASK_INCLUDE });
   if (!existing) throw new ApiErrorException("NOT_FOUND", "Task non trovato");
 
-  const steps = input.steps !== undefined ? normalizeAiSteps(input.steps) : serializeAi(existing).steps;
+  // Modalita' dei passi: pipeline, altrimenti steps (API precedente),
+  // altrimenti quelle salvate; un task mai configurato che si attiva eredita
+  // il preset predefinito del progetto.
+  const saved = taskAiPipeline(existing);
+  let pipeline: AiPipeline =
+    input.pipeline !== undefined
+      ? { ...input.pipeline }
+      : input.steps !== undefined
+        ? aiPipelineFromSteps(normalizeAiSteps(input.steps), saved)
+        : saved;
+  if (input.enabled && input.pipeline === undefined && input.steps === undefined && aiPipelineSteps(pipeline).length === 0) {
+    const project = await prisma.project.findUnique({ where: { id: existing.projectId }, select: { aiPreset: true } });
+    pipeline = AI_PRESET_PIPELINES[parseAiPreset(project?.aiPreset) ?? AI_DEFAULT_PRESET];
+  }
+  const steps = aiPipelineSteps(pipeline);
   if (input.enabled && steps.length === 0) {
     throw new ApiErrorException("VALIDATION_ERROR", "Scegli almeno un passo AI (triage, coder, reviewer)");
   }
@@ -664,6 +757,7 @@ export async function setTaskAi(taskId: string, input: TaskAiInput, watcherId: s
   const data: any = {
     aiEnabled: input.enabled,
     aiSteps: steps.join(","),
+    aiPipeline: JSON.stringify(pipeline),
     aiFailedAt: null,
     aiFailReason: null,
     aiFailStep: null,

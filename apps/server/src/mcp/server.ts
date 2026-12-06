@@ -21,6 +21,7 @@ import {
 import { createAttachment, listAttachments, getAttachmentOrThrow, getAttachmentUrl } from "../services/attachmentService.js";
 import { completeAiStep, failAiStep, heartbeatAiStep, listAiQueue, rejectAiStep, startAiStep } from "../services/aiService.js";
 import { aiWorkerInstructions } from "../services/aiInstructions.js";
+import { parseProjectRepos } from "../services/projectSerializer.js";
 import { AI_STEPS } from "@my-planner/core";
 import {
   assertProjectAccess,
@@ -160,6 +161,8 @@ export function createGlobalMcpServer(userId: string) {
               id: p.id,
               name: p.name,
               repoUrl: p.repoUrl ?? null,
+              repos: p.repos,
+              aiPreset: p.aiPreset,
               groupName: p.groupName ?? null,
               archived: p.archived,
               createdAt: p.createdAt.toISOString(),
@@ -589,7 +592,9 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
       const step = (AI_STEPS as readonly string[]).includes(args.step ?? "") ? (args.step as (typeof AI_STEPS)[number]) : undefined;
       const projectId = await scope.promptProject(args.projectId);
       const project = projectId
-        ? await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true, repoUrl: true } })
+        ? await prisma.project
+            .findUnique({ where: { id: projectId }, select: { id: true, name: true, repoUrl: true, repos: true } })
+            .then((p) => (p ? { ...p, repos: parseProjectRepos(p.repos, p.repoUrl) } : null))
         : null;
       const text = [
         "Lavora la coda AI di My Planner seguendo queste istruzioni.",

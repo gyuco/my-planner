@@ -1,4 +1,4 @@
-import type { AiStep } from "@my-planner/core";
+import type { AiStep, ProjectRepo } from "@my-planner/core";
 
 /**
  * Istruzioni per gli agenti che lavorano la coda AI di My Planner con il
@@ -12,7 +12,7 @@ import type { AiStep } from "@my-planner/core";
 
 export interface AiInstructionsScope {
   /** Progetto unico (connector di progetto o prompt con projectId). */
-  project?: { id: string; name: string; repoUrl: string | null } | null;
+  project?: { id: string; name: string; repoUrl: string | null; repos?: ProjectRepo[] } | null;
   /** Solo un passo (es. una sessione dedicata al reviewer). */
   step?: AiStep;
 }
@@ -64,6 +64,22 @@ export const AI_NOTE_RULES = [
   "  con i criteri di accettazione, segnalalo nel riepilogo del passo.",
 ];
 
+/**
+ * Modalita' dei passi (`ai.pipeline`) e piu' repository: un passo `off` lo
+ * fa un umano (senza triage il coder ricava i criteri), la PR e' del coder AI
+ * solo con ai.prFromAiCoder, i repository non primary si leggono soltanto.
+ */
+export const AI_PIPELINE_RULES = [
+  "- Modalita' dei passi: ai.pipeline ({ triage, coder, reviewer }: auto | manual | off) dice quali passi fa l'AI. Un passo",
+  "  off lo fa un umano: se ai.pipeline.triage e' off la descrizione l'ha scritta un umano e puo' non avere i criteri di",
+  "  accettazione (il coder li ricava dalla descrizione e dai commenti e li riporta nella PR, o chiude con ai_fail se e'",
+  "  troppo vaga; il reviewer li ricava e li riporta nell'esito).",
+  "- PR del coder AI o umana: ai.prFromAiCoder e' true se la PR e' del coder AI (branch claude/<taskId>); il reviewer verifica",
+  "  l'ordine dei commit TDD (test prima del codice) solo per queste, per le PR umane verifica solo che i test ci siano.",
+  "- Piu' repository: il lavoro va solo nel repository principale (repoUrl, primary); gli altri repository del progetto sono",
+  "  in sola lettura (niente branch, commit, push o PR).",
+];
+
 /** Corpo delle istruzioni: flusso, regole e guida dei passi. */
 export function aiWorkerInstructions(scope: AiInstructionsScope = {}): string {
   const project = scope.project ?? null;
@@ -79,6 +95,9 @@ export function aiWorkerInstructions(scope: AiInstructionsScope = {}): string {
           project.repoUrl
             ? `Repository del codice: ${project.repoUrl}.`
             : "Il repository GitHub del progetto non e' impostato in My Planner: per coder e reviewer usa ai_fail spiegando che manca.",
+          ...(project.repos ?? [])
+            .filter((r) => !r.primary)
+            .map((r) => `Altro repository: https://github.com/${r.repo} (sola lettura: niente branch, commit, push o PR).`),
           "",
         ]
       : []),
@@ -102,6 +121,7 @@ export function aiWorkerInstructions(scope: AiInstructionsScope = {}): string {
     "- Rilancio: un umano puo' rilanciare un task bloccato (Rilancia; nelle routine resume e' true). Il passo riparte nella",
     "  stessa colonna: leggi l'ultimo commento ai_fail e la nota, e riparti da li' (il coder dal branch claude/<taskId>).",
     ...AI_NOTE_RULES,
+    ...AI_PIPELINE_RULES,
     "",
     "Guida dei passi:",
     ...steps.flatMap((s) => [...STEP_GUIDE[s], ""]),

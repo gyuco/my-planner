@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { AI_NOTE_MAX_LENGTH, AI_NOTIFY_MODES, AI_STEPS, TASK_EVENT_TYPES } from "@my-planner/core";
+import {
+  AI_NOTE_MAX_LENGTH,
+  AI_NOTIFY_MODES,
+  AI_PRESETS,
+  AI_STEP_MODES,
+  AI_STEPS,
+  PROJECT_REPOS_MAX,
+  TASK_EVENT_TYPES,
+} from "@my-planner/core";
 
 /**
  * Schemi zod condivisi tra le route REST, allineati agli enum e ai formati
@@ -158,18 +166,34 @@ export const sendBackTaskInputSchema = z.object({
   message: z.string().min(1),
 });
 
-/** Gestione AI del task (solo admin): con enabled true serve almeno un passo. */
+/**
+ * Gestione AI del task (solo admin): con enabled true i passi scelti (steps o
+ * pipeline non off) non possono essere vuoti. Senza steps ne' pipeline vale la
+ * configurazione salvata o il preset predefinito del progetto.
+ */
 export const taskAiInputSchema = z
   .object({
     enabled: z.boolean(),
+    pipeline: z
+      .object({ triage: z.enum(AI_STEP_MODES), coder: z.enum(AI_STEP_MODES), reviewer: z.enum(AI_STEP_MODES) })
+      .optional(),
     steps: z.array(z.enum(AI_STEPS)).max(AI_STEPS.length).optional(),
     notify: z.enum(AI_NOTIFY_MODES).optional(),
     note: z.string().max(AI_NOTE_MAX_LENGTH).nullable().optional(),
   })
-  .refine((v) => !v.enabled || (v.steps?.length ?? 0) > 0, {
+  .refine((v) => !v.enabled || v.steps === undefined || v.pipeline !== undefined || v.steps.length > 0, {
     message: "Scegli almeno un passo AI (triage, coder, reviewer)",
     path: ["steps"],
+  })
+  .refine((v) => !v.enabled || !v.pipeline || AI_STEPS.some((s) => v.pipeline![s] !== "off"), {
+    message: "Scegli almeno un passo AI (triage, coder, reviewer)",
+    path: ["pipeline"],
   });
+
+/** POST /tasks/:taskId/ai/dispatch (solo admin): force omesso = true ("Avvia ora"). */
+export const aiDispatchInputSchema = z.object({
+  force: z.boolean().optional(),
+});
 
 /** "Rilancia" di un task AI bloccato (solo admin): nota facoltativa per questo solo avvio. */
 export const aiRetryInputSchema = z.object({
@@ -244,8 +268,21 @@ export const projectUpdateInputSchema = z
     name: z.string().min(1).max(200).optional(),
     repoUrl: z.string().max(300).nullable().optional(),
     groupName: z.string().max(60).nullable().optional(),
+    /** Tutti i repository (esattamente uno primary, o nessuno): prevale su repoUrl. */
+    repos: z
+      .array(z.object({ repo: z.string().min(1).max(300), primary: z.boolean() }))
+      .max(PROJECT_REPOS_MAX)
+      .optional(),
+    aiPreset: z.enum(AI_PRESETS).nullable().optional(),
   })
-  .refine((v) => v.name !== undefined || v.repoUrl !== undefined || v.groupName !== undefined, {
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.repoUrl !== undefined ||
+      v.groupName !== undefined ||
+      v.repos !== undefined ||
+      v.aiPreset !== undefined,
+    {
     message: "Nessun campo da aggiornare",
   });
 

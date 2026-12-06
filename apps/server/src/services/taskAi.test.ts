@@ -31,6 +31,8 @@ describe("gestione AI del task", () => {
       branch: null,
       prUrl: null,
       sessions: [],
+      pipeline: { triage: "off", coder: "off", reviewer: "off" },
+      prFromAiCoder: false,
     });
   });
 

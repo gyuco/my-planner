@@ -188,3 +188,41 @@ describe("REST Cloudflare sblocco: POST /tasks/:taskId/ai/retry e /ai/take-over"
     expect(body.ai.enabled).toBe(false);
   });
 });
+
+describe("REST Cloudflare lotto D: modalita' dei passi, Avvia, repository e preset del progetto", () => {
+  it("PUT /tasks/:id/ai con pipeline; POST /ai/dispatch con force false avvia un passo manual una volta sola", async () => {
+    const app = buildRestApp();
+    const { task, adminToken } = await setup();
+    await setRoutineConfig("triage", { routineId: "trig_01ABCDEFGHJK", token: TOKEN });
+    const put = await call(app, "PUT", `/tasks/${task.id}/ai`, adminToken, {
+      enabled: true,
+      pipeline: { triage: "manual", coder: "off", reviewer: "auto" },
+    });
+    expect(put.status).toBe(200);
+    expect(((await put.json()) as any).ai.pipeline).toEqual({ triage: "manual", coder: "off", reviewer: "auto" });
+    await Promise.all(pending);
+    expect(fires).toHaveLength(0);
+
+    const first = await call(app, "POST", `/tasks/${task.id}/ai/dispatch`, adminToken, { force: false });
+    expect(await first.json()).toMatchObject({ fired: true, step: "triage" });
+    const second = await call(app, "POST", `/tasks/${task.id}/ai/dispatch`, adminToken, { force: false });
+    expect(await second.json()).toMatchObject({ fired: false, step: "triage" });
+    expect(fires).toHaveLength(1);
+  });
+
+  it("PATCH /projects/:id con repos e aiPreset (solo admin)", async () => {
+    const app = buildRestApp();
+    const { project, adminToken, managerToken } = await setup();
+    const body = { repos: [{ repo: "gyuco/clinica", primary: true }, { repo: "gyuco/docs", primary: false }], aiPreset: "solo_x" };
+    expect((await call(app, "PATCH", `/projects/${project.id}`, adminToken, body)).status).toBe(400);
+    body.aiPreset = "coder_only";
+    expect((await call(app, "PATCH", `/projects/${project.id}`, managerToken, body)).status).toBe(403);
+    const res = await call(app, "PATCH", `/projects/${project.id}`, adminToken, body);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      repoUrl: "https://github.com/gyuco/clinica",
+      repos: [{ repo: "gyuco/clinica", primary: true }, { repo: "gyuco/docs", primary: false }],
+      aiPreset: "coder_only",
+    });
+  });
+});

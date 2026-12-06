@@ -209,3 +209,50 @@ describe("REST Node sblocco: POST /tasks/:taskId/ai/retry e /ai/take-over", () =
     expect(body.ai.enabled).toBe(false);
   });
 });
+
+describe("REST Node lotto D: modalita' dei passi, Avvia, repository e preset del progetto", () => {
+  it("PUT /tasks/:id/ai con pipeline; POST /ai/dispatch con force false avvia un passo manual una volta sola", async () => {
+    const { task, adminToken } = await setup();
+    await setRoutineConfig("triage", { routineId: "trig_01ABCDEFGHJK", token: TOKEN });
+    const put = await call("PUT", `/tasks/${task.id}/ai`, adminToken, {
+      enabled: true,
+      pipeline: { triage: "manual", coder: "off", reviewer: "auto" },
+    });
+    expect(put.statusCode).toBe(200);
+    expect(put.json().ai.pipeline).toEqual({ triage: "manual", coder: "off", reviewer: "auto" });
+    await Promise.all(pending);
+    expect(fires).toHaveLength(0);
+
+    const bad = await call("PUT", `/tasks/${task.id}/ai`, adminToken, { enabled: true, pipeline: { triage: "off", coder: "off", reviewer: "off" } });
+    expect(bad.statusCode).toBe(400);
+
+    const first = await call("POST", `/tasks/${task.id}/ai/dispatch`, adminToken, { force: false });
+    expect(first.json()).toMatchObject({ fired: true, step: "triage" });
+    const second = await call("POST", `/tasks/${task.id}/ai/dispatch`, adminToken, { force: false });
+    expect(second.json()).toMatchObject({ fired: false, step: "triage" });
+    expect(fires).toHaveLength(1);
+    expect(JSON.parse(String(fires[0].body.text).split("\n").slice(1).join("\n")).pipeline).toEqual({
+      triage: "manual",
+      coder: "off",
+      reviewer: "auto",
+    });
+  });
+
+  it("PATCH /projects/:id con repos e aiPreset (solo admin)", async () => {
+    const { project, adminToken, managerToken } = await setup();
+    const body = { repos: [{ repo: "gyuco/clinica", primary: true }, { repo: "gyuco/docs", primary: false }], aiPreset: "full_approval" };
+    expect((await call("PATCH", `/projects/${project.id}`, managerToken, body)).statusCode).toBe(403);
+    const res = await call("PATCH", `/projects/${project.id}`, adminToken, body);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      repoUrl: "https://github.com/gyuco/clinica",
+      repos: [{ repo: "gyuco/clinica", primary: true }, { repo: "gyuco/docs", primary: false }],
+      aiPreset: "full_approval",
+    });
+    const twoPrimary = await call("PATCH", `/projects/${project.id}`, adminToken, {
+      repos: [{ repo: "gyuco/a", primary: true }, { repo: "gyuco/b", primary: true }],
+    });
+    expect(twoPrimary.statusCode).toBe(400);
+    expect((await call("PATCH", `/projects/${project.id}`, adminToken, { aiPreset: "tutto" })).statusCode).toBe(400);
+  });
+});

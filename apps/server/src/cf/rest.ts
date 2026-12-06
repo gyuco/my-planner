@@ -87,6 +87,7 @@ import {
   sendBackTaskInputSchema,
   taskAiInputSchema,
   aiRetryInputSchema,
+  aiDispatchInputSchema,
   pushSubscriptionInputSchema,
   aiRoutineInputSchema,
   aiRoutineSessionInputSchema,
@@ -482,12 +483,14 @@ export function buildRestApp() {
     return c.json(await setTaskAi(c.req.param("taskId"), body, user.id, userActor(user)));
   });
 
-  // Avvio manuale della routine del passo in attesa (solo admin, force).
+  // Avvio manuale della routine del passo in attesa (solo admin): passi auto
+  // e manual (Avvia), mai off; force omesso = true ("Avvia ora").
   app.post("/tasks/:taskId/ai/dispatch", async (c) => {
     const user = c.get("user");
     assertAdmin(user);
     await assertTaskAccess(user, c.req.param("taskId"));
-    return c.json(await dispatchTask(c.req.param("taskId"), { force: true }));
+    const { force } = aiDispatchInputSchema.parse(await c.req.json().catch(() => ({})));
+    return c.json(await dispatchTask(c.req.param("taskId"), { manual: true, force: force ?? true }));
   });
 
   // Sblocco di un task AI bloccato (solo admin): Rilancia / Prendo io.

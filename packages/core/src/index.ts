@@ -125,7 +125,25 @@ export interface Project {
   repoUrl?: string | null;
   /** Gruppo (solo visuale): i progetti con lo stesso gruppo stanno insieme nella sidebar. */
   groupName?: string | null;
+  /**
+   * Repository GitHub del progetto (`owner/name`), esattamente uno primary
+   * (quello del lavoro, sempre uguale a repoUrl); gli altri gli agenti li
+   * leggono soltanto. Vuoto = nessun repository.
+   */
+  repos?: ProjectRepo[];
+  /** Preset AI predefinito, ereditato dai task quando si attiva la gestione AI (null = AI_DEFAULT_PRESET). */
+  aiPreset?: AiPreset | null;
 }
+
+/** Repository di un progetto (Project.repos). */
+export interface ProjectRepo {
+  /** `owner/name` su GitHub. */
+  repo: string;
+  primary: boolean;
+}
+
+/** Massimo di repository per progetto. */
+export const PROJECT_REPOS_MAX = 10;
 
 /**
  * Routine di Claude Code globali (una per passo, solo admin): triage, coder,
@@ -144,6 +162,16 @@ export interface AiRoutineConfig {
   lastSessionUrl: string | null;
   /** Prompt fisso e generico da incollare nella routine. */
   prompt: string;
+}
+
+/**
+ * Input di POST /tasks/:taskId/ai/dispatch (solo admin). force (default
+ * true, "Avvia ora") riavvia anche con una sessione gia' aperta; con force
+ * false ("Avvia" di un passo manual) parte solo se non c'e' una sessione
+ * aperta. In entrambi i casi partono i passi auto e manual, mai gli off.
+ */
+export interface AiDispatchInput {
+  force?: boolean;
 }
 
 /** Esito di un avvio della routine per un task (POST /tasks/:taskId/ai/dispatch). */
@@ -297,6 +325,85 @@ export interface AiRetryInput {
   note?: string | null;
 }
 
+/**
+ * Modalita' di un passo AI: `auto` = la routine parte da sola quando il task
+ * entra nella colonna del passo; `manual` = parte solo con il pulsante Avvia
+ * (POST /tasks/:taskId/ai/dispatch); `off` = il passo lo fa un umano.
+ */
+export const AI_STEP_MODES = ["auto", "manual", "off"] as const;
+export type AiStepMode = (typeof AI_STEP_MODES)[number];
+
+/** Modalita' dei tre passi di un task (`ai.pipeline`, `pipeline` nel payload delle routine). */
+export type AiPipeline = Record<AiStep, AiStepMode>;
+
+/** Preset delle modalita' (core condiviso da server e web). */
+export const AI_PRESETS = ["full", "full_approval", "triage_only", "coder_only", "reviewer_only", "triage_review"] as const;
+export type AiPreset = (typeof AI_PRESETS)[number];
+
+/**
+ * Completo fino a Done, Completo con approvazione, Solo analisi, Solo coding,
+ * Solo review, Analisi + review.
+ */
+export const AI_PRESET_PIPELINES: Record<AiPreset, AiPipeline> = {
+  full: { triage: "auto", coder: "auto", reviewer: "auto" },
+  full_approval: { triage: "auto", coder: "manual", reviewer: "auto" },
+  triage_only: { triage: "auto", coder: "off", reviewer: "off" },
+  coder_only: { triage: "off", coder: "auto", reviewer: "off" },
+  reviewer_only: { triage: "off", coder: "off", reviewer: "auto" },
+  triage_review: { triage: "auto", coder: "off", reviewer: "auto" },
+};
+
+/** Preset dei progetti che non ne hanno scelto uno. */
+export const AI_DEFAULT_PRESET: AiPreset = "full";
+
+/** Pipeline con tutti i passi off (task mai configurato). */
+export const AI_PIPELINE_OFF: AiPipeline = { triage: "off", coder: "off", reviewer: "off" };
+
+/** Preset che corrisponde esattamente alla pipeline, null se e' personalizzata. */
+export function aiPresetOf(pipeline: AiPipeline): AiPreset | null {
+  return (
+    AI_PRESETS.find((preset) => AI_STEPS.every((step) => AI_PRESET_PIPELINES[preset][step] === pipeline[step])) ?? null
+  );
+}
+
+/** Passi attivi (non off) della pipeline, in ordine canonico. */
+export function aiPipelineSteps(pipeline: AiPipeline): AiStep[] {
+  return AI_STEPS.filter((step) => pipeline[step] !== "off");
+}
+
+/**
+ * Pipeline da un elenco di passi (API precedente, `steps`): i passi presenti
+ * tengono la modalita' di `base` se non e' off, altrimenti `auto`; gli
+ * assenti sono `off`.
+ */
+export function aiPipelineFromSteps(steps: readonly string[], base: AiPipeline = AI_PIPELINE_OFF): AiPipeline {
+  const out = { ...AI_PIPELINE_OFF };
+  for (const step of AI_STEPS) {
+    if (steps.includes(step)) out[step] = base[step] !== "off" ? base[step] : "auto";
+  }
+  return out;
+}
+
+/** Pipeline valida da un valore qualsiasi (JSON salvato), null se non lo e'. */
+export function parseAiPipeline(value: unknown): AiPipeline | null {
+  let raw = value;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!raw || typeof raw !== "object") return null;
+  const out = {} as AiPipeline;
+  for (const step of AI_STEPS) {
+    const mode = (raw as Record<string, unknown>)[step];
+    if (!(AI_STEP_MODES as readonly unknown[]).includes(mode)) return null;
+    out[step] = mode as AiStepMode;
+  }
+  return out;
+}
+
 /** Rimandi del reviewer dopo i quali il percorso AI si ferma e avvisa. */
 export const AI_MAX_REJECTS = 3;
 
@@ -331,11 +438,25 @@ export interface TaskAi {
   prUrl?: string | null;
   /** Storico degli avvii delle routine sul task, piu' recenti prima (max AI_SESSIONS_LIMIT). */
   sessions?: AiSessionEntry[];
+  /** Modalita' dei passi (`steps` = i passi non off). Sempre presente nelle risposte del server. */
+  pipeline?: AiPipeline;
+  /**
+   * La PR del task e' del coder AI: branch `claude/<taskId>` registrato dal
+   * coder e coder non off. false = PR umana (o nessuna PR).
+   */
+  prFromAiCoder?: boolean;
 }
 
 /** Input di PUT /tasks/:taskId/ai (solo admin). */
 export interface TaskAiInput {
   enabled: boolean;
+  /**
+   * Modalita' dei passi (prevale su `steps`). Senza pipeline ne' steps vale
+   * la configurazione gia' salvata o, se il task non ne ha, il preset
+   * predefinito del progetto.
+   */
+  pipeline?: AiPipeline;
+  /** API precedente: passi presenti `auto` (o la modalita' gia' scelta), assenti `off`. */
   steps?: AiStep[];
   notify?: AiNotifyMode;
   /** Nota per l'agente (max AI_NOTE_MAX_LENGTH): stringa vuota/spazi o null = nessuna nota; omessa = invariata. */

@@ -74,6 +74,13 @@ model Project {
   // Gruppo (solo visuale): nella sidebar i progetti con lo stesso nome di
   // gruppo stanno in un contenitore apribile/richiudibile. null = nessun gruppo.
   groupName String?
+  // Tutti i repository del progetto (JSON [{ repo: "owner/name", primary }]),
+  // esattamente uno primary, sempre uguale a repoUrl. Gli agenti lavorano sul
+  // primary e leggono soltanto gli altri.
+  repos     String   @default("[]")
+  // Preset AI predefinito (full | full_approval | triage_only | coder_only |
+  // reviewer_only | triage_review), ereditato dai task. null = full.
+  aiPreset  String?
   createdAt DateTime @default(now())
 
   tasks    Task[]
@@ -159,6 +166,9 @@ model Task {
   // ha attivato la gestione AI). SetNull: cancellare l'utente non tocca il task.
   aiEnabled   Boolean @default(false)
   aiSteps     String  @default("")
+  // Modalita' dei passi (JSON { triage, coder, reviewer }: "auto" | "manual"
+  // | "off"). aiSteps resta allineato: i passi non off.
+  aiPipeline  String  @default("{\"triage\":\"off\",\"coder\":\"off\",\"reviewer\":\"off\"}")
   aiNotify    String  @default("end")
   aiWatcherId String?
   aiWatcher   User?   @relation("TaskAiWatcher", fields: [aiWatcherId], references: [id], onDelete: SetNull)

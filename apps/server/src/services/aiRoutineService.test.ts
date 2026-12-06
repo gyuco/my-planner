@@ -196,6 +196,8 @@ describe("avvio di un task (dispatchTask)", () => {
       note: "Usa la libreria X",
       branch: null,
       prUrl: null,
+      pipeline: { triage: "auto", coder: "auto", reviewer: "auto" },
+      prFromAiCoder: false,
       repos: [{ repo: "gyuco/clinica", url: "https://github.com/gyuco/clinica", baseBranch: "develop", primary: true }],
     });
 
