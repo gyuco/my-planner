@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { claudeSessionHref } from "@my-planner/core";
 import { ApiRequestError, startClaudeSession } from "../api";
 import { useI18n } from "../i18n";
 import { useToast } from "../lib/toast";
@@ -41,9 +42,11 @@ export function ClaudeSessionModal({ projectId, taskId, taskTitle, onClose }: Cl
     setBusy(true);
     try {
       const res = await startClaudeSession(projectId, { message: trimmed, ...(taskId ? { taskId } : {}) });
-      setStarted(res);
+      // Solo URL https://claude.ai/code/... (cse_ normalizzato in session_).
+      const sessionUrl = claudeSessionHref(res.sessionUrl);
+      setStarted({ sessionUrl });
       // I blocchi dei popup possono fermarlo: il link nel dialog resta la via sicura.
-      if (res.sessionUrl) window.open(res.sessionUrl, "_blank", "noreferrer");
+      if (sessionUrl) window.open(sessionUrl, "_blank", "noopener,noreferrer");
     } catch (err) {
       toast.error(err instanceof ApiRequestError ? err.message : t.claudeSession.error);
     } finally {
@@ -75,7 +78,7 @@ export function ClaudeSessionModal({ projectId, taskId, taskTitle, onClose }: Cl
                 {t.common.close}
               </button>
               {started.sessionUrl && (
-                <a className="modal-primary-link" href={started.sessionUrl} target="_blank" rel="noreferrer">
+                <a className="modal-primary-link" href={started.sessionUrl} target="_blank" rel="noopener noreferrer">
                   {t.claudeSession.openLink}
                 </a>
               )}

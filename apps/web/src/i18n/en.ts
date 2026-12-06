@@ -488,7 +488,9 @@ export const en = {
   },
   taskAi: {
     session: "Claude session",
-    sessionAt: "started on {date}",
+    openSession: "Open session",
+    openSessionTitle: "Open on claude.ai the Claude session working on this task",
+    sessionRunning: "running",
     running: "{step} running for {minutes} min",
     runningBadge: "{step} running",
     failedBadge: "stopped",

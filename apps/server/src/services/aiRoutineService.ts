@@ -1,4 +1,4 @@
-import { ApiErrorException, type AiStep } from "@my-planner/core";
+import { ApiErrorException, toSessionUrl, type AiStep } from "@my-planner/core";
 import { prisma } from "../lib/prisma.js";
 import { decryptSecret, encryptSecret } from "../lib/secretBox.js";
 import { runInBackground } from "../lib/email/provider.js";
@@ -79,7 +79,7 @@ export async function getRoutineConfig(projectId: string): Promise<RoutineConfig
     routineId: project.aiRoutineId,
     lastFiredAt: project.aiRoutineLastFiredAt ? project.aiRoutineLastFiredAt.toISOString() : null,
     lastError: project.aiRoutineLastError,
-    lastSessionUrl: project.aiRoutineLastSessionUrl,
+    lastSessionUrl: toSessionUrl(project.aiRoutineLastSessionUrl),
     prompt: buildRoutinePrompt(project),
   };
 }
@@ -177,7 +177,8 @@ async function fireRoutine(
   const body = (await res.json().catch(() => null)) as any;
   if (!res.ok) return fail(errorMessage(res.status, body, res.headers.get("retry-after")));
 
-  const sessionUrl = typeof body?.claude_code_session_url === "string" ? body.claude_code_session_url : null;
+  // La fire risponde con l'id `cse_…`: claude.ai apre la sessione come `session_…`.
+  const sessionUrl = toSessionUrl(typeof body?.claude_code_session_url === "string" ? body.claude_code_session_url : null);
   const firedAt = new Date();
   await prisma.project.update({
     where: { id: project.id },
