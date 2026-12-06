@@ -161,6 +161,17 @@ export const commentInputSchema = z.object({
   body: z.string().min(1),
 });
 
+/** Risposte alle domande del triage (POST /tasks/:taskId/ai/answer); [] = rilancia l'analisi. */
+export const aiAnswerInputSchema = z.object({
+  answers: z.array(
+    z.object({
+      questionId: z.string().min(1),
+      optionId: z.string().min(1).nullable(),
+      freeText: z.string().optional(),
+    }),
+  ),
+});
+
 /** "Devolver a En curso": il motivo diventa un commento (stessa regola). */
 export const sendBackTaskInputSchema = z.object({
   message: z.string().min(1),

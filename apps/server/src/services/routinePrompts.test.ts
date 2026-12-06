@@ -19,11 +19,6 @@ describe("prompt delle routine", () => {
       // Nessun dato di un progetto specifico.
       expect(text).not.toMatch(/projectId [a-z0-9]{20,}/);
       expect(text).not.toContain("gyuco/mia");
-      // Solo funzioni che My Planner offre davvero: niente domande del triage
-      // (lotto C).
-      for (const missing of ["ai_ask", "ai_question"]) {
-        expect(text).not.toContain(missing);
-      }
     }
   });
 
@@ -68,6 +63,27 @@ describe("prompt delle routine", () => {
     expect(p).toContain("Nessuna modifica al codice");
     expect(p).toContain("add_repo");
     expect(p).toContain("ai_fail");
+  });
+
+  it("triage: domande bloccanti con ai_ask (opzioni, consigliata, max 3 round), riavvio dopo le risposte, Decisioni", () => {
+    const p = ROUTINE_PROMPTS.triage;
+    expect(p).toContain("ai_ask");
+    expect(p).toContain("BLOCCANTE");
+    expect(p).toMatch(/da 1 a 5 domande/);
+    expect(p).toMatch(/da 2 a 4 risposte/);
+    expect(p).toContain("consequence");
+    expect(p).toContain("recommended");
+    expect(p).toContain("recommendationReason");
+    expect(p).toMatch(/Al massimo 3 round/);
+    expect(p).toMatch(/ai_ask chiude il passo/);
+    expect(p).toContain("Riavvio dopo le risposte");
+    expect(p).toContain("ai_question");
+    expect(p).toContain("ai_answer");
+    expect(p).toContain("Domande aperte");
+    expect(p).toContain("- Decisioni");
+    expect(p).toContain("Nessuna risposta: applicata la raccomandazione");
+    // Le domande non sono un fallimento: ai_fail solo dopo il terzo round.
+    expect(p).toMatch(/non per fare domande/);
   });
 
   it("coder: TDD, branch claude/<taskId> da origin/develop, niente ripiego, PR verso develop, chiusura con branch e prUrl", () => {
@@ -131,5 +147,13 @@ describe("prompt delle routine: modalita' dei passi e piu' repository (lotto D)"
     for (const step of ["coder", "reviewer"] as const) {
       expect(ROUTINE_PROMPTS[step]).toMatch(/non primary[^.]*sola lettura/);
     }
+  });
+});
+
+describe("prompt del triage: modalita' dei passi (lotto C + D)", () => {
+  it("con pipeline.coder off la descrizione deve restare completa per un umano", () => {
+    const p = ROUTINE_PROMPTS.triage;
+    expect(p).toContain("pipeline");
+    expect(p).toMatch(/pipeline\.coder e' "off"[^]*completa/);
   });
 });

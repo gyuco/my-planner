@@ -91,3 +91,23 @@ describe("TaskCard: badge AI al lavoro e Bloccato", () => {
     expect(screen.queryByText(/AI al lavoro/)).toBeNull();
   });
 });
+
+describe("TaskCard: domande del triage", () => {
+  beforeEach(() => localStorage.setItem(LOCALE_STORAGE_KEY, "it"));
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  it("badge \"In attesa di risposta\" sul task in attesa (al posto del passo in attesa)", () => {
+    const waiting = { ...base, steps: ["triage" as const], running: null, failure: null, sessions: [], askRounds: 1,
+      waiting: { commentId: "c1", round: 1, askedAt: "2026-12-06T10:00:00.000Z" } };
+    renderCard({ ...task(waiting), status: "draft" } as BoardTask);
+    expect(screen.getByText(/In attesa di risposta/)).toBeTruthy();
+  });
+
+  it("nessun badge di attesa senza domande in attesa", () => {
+    renderCard({ ...task({ ...base, steps: ["triage" as const], running: null, failure: null, sessions: [], waiting: null }), status: "draft" } as BoardTask);
+    expect(screen.queryByText(/In attesa di risposta/)).toBeNull();
+  });
+});

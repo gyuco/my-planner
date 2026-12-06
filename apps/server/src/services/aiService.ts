@@ -1,4 +1,6 @@
 import {
+  AI_ASK_LIMITS,
+  AI_ASK_MAX_ROUNDS,
   AI_LOCK_EXPIRED_REASON,
   AI_MAX_REJECTS,
   AI_MAX_REJECTS_REASON,
@@ -11,6 +13,10 @@ import {
   GITHUB_PR_URL_PATTERN,
   aiBranchName,
   normalizeAiSteps,
+  type AiAnswer,
+  type AiAnswerSet,
+  type AiQuestion,
+  type AiQuestionSet,
   type AiBlockCause,
   type AiSessionOutcome,
   type AiStep,
@@ -41,6 +47,8 @@ import { SYSTEM_ACTOR, type Actor } from "./notificationService.js";
 const STEP_LABEL: Record<AiStep, string> = { triage: "Triage", coder: "Coder", reviewer: "Reviewer" };
 const PRIORITY_ORDER: Record<TaskPriority, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 const MAX_TEXT = 20_000;
+/** Motivo per cui un task in attesa delle risposte al triage non si lavora. */
+export const WAITING_MESSAGE = "Il task e' in attesa di risposta alle domande del triage";
 
 type AiTaskRow = NonNullable<Awaited<ReturnType<typeof loadTask>>>;
 
@@ -145,6 +153,8 @@ export async function listAiQueue(projectIds: string[] | undefined, step?: AiSte
     where: {
       aiEnabled: true,
       aiFailedAt: null,
+      // In attesa delle risposte al triage: non lavorabile finche' un umano non risponde.
+      aiWaitingCommentId: null,
       status: { in: statuses },
       project: projectIds ? { id: { in: projectIds }, archived: false } : { archived: false },
     },
@@ -203,6 +213,7 @@ export async function startAiStep(taskId: string, actor: Actor, expectedStep?: A
   if (isRunFresh(task)) {
     throw new ApiErrorException("CONFLICT", `Passo ${task.aiRunStep} gia' in corso su questo task`);
   }
+  if (task.aiWaitingCommentId) throw new ApiErrorException("CONFLICT", WAITING_MESSAGE);
   const step = stepForStatus(task) ?? (await resumableInProgressStep(task));
   if (!step) throw new ApiErrorException("VALIDATION_ERROR", "Nessun passo AI in attesa nella colonna corrente");
   if (expectedStep && expectedStep !== step) {
@@ -338,7 +349,7 @@ export async function completeAiStep(taskId: string, summary: string, actor: Act
     Object.assign(work, { aiBranch: branch, aiPrUrl: prUrl });
   }
 
-  await addComment(taskId, `**🤖 ${STEP_LABEL[step]} completato**\n\n${text}`, actor);
+  await addComment(taskId, `**🤖 ${STEP_LABEL[step]} completato**\n\n${text}`, actor, { kind: "ai_complete" });
   await prisma.task.update({
     where: { id: taskId },
     data: { aiRunStep: null, aiRunStartedAt: null, ...work, ...(step === "reviewer" ? { aiRejectCount: 0 } : {}) },
@@ -367,6 +378,7 @@ export async function rejectAiStep(taskId: string, reason: string, actor: Actor)
       ? `**🤖 Review: modifiche richieste, task bloccato** (giro ${count}/${AI_MAX_REJECTS})\n\n${text}`
       : `**🤖 Review: rimandato in TODO** (giro ${count}/${AI_MAX_REJECTS})\n\n${text}`,
     actor,
+    { kind: "ai_reject" },
   );
   await prisma.task.update({
     where: { id: taskId },
@@ -406,7 +418,7 @@ export async function failAiStep(taskId: string, reason: string, actor: Actor, r
       data: { ...(branch ? { aiBranch: branch } : {}), ...(prUrl ? { aiPrUrl: prUrl } : {}) },
     });
   }
-  await addComment(taskId, `**🤖 ${step ? STEP_LABEL[step] : "AI"}: passo non completato**\n\n${text}`, actor);
+  await addComment(taskId, `**🤖 ${step ? STEP_LABEL[step] : "AI"}: passo non completato**\n\n${text}`, actor, { kind: "ai_fail" });
   await markAiStepFailed(task, step, text, actor, "ai_fail");
   await closeOpenAiSession(taskId, "failed");
   return getTask(taskId);
@@ -442,6 +454,211 @@ export async function markAiStepFailed(
     recipientId: watcherRecipient(task, actor),
     data: { title: task.title, parentId: task.parentId, excerpt: reason.slice(0, 300), ...(step ? { aiStep: step } : {}) },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Domande del triage (ai_ask) e risposte
+// ---------------------------------------------------------------------------
+
+export interface AiAskInput {
+  summary: string;
+  questions: Array<Omit<AiQuestion, "allowFreeText"> & { allowFreeText?: boolean }>;
+}
+
+function askText(value: unknown, field: string, max: number): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) throw new ApiErrorException("VALIDATION_ERROR", `${field} obbligatorio`);
+  if (text.length > max) throw new ApiErrorException("VALIDATION_ERROR", `${field}: massimo ${max} caratteri`);
+  return text;
+}
+
+function assertUnique(ids: string[], what: string) {
+  if (new Set(ids).size !== ids.length) throw new ApiErrorException("VALIDATION_ERROR", `${what}: id duplicati`);
+}
+
+/** Valida e normalizza l'input di ai_ask (VALIDATION_ERROR, niente salvato). */
+function validateAsk(input: AiAskInput): { summary: string; questions: AiQuestion[] } {
+  const L = AI_ASK_LIMITS;
+  const summary = askText(input?.summary, "summary", L.summary);
+  const raw = Array.isArray(input?.questions) ? input.questions : [];
+  if (raw.length < L.minQuestions || raw.length > L.maxQuestions) {
+    throw new ApiErrorException("VALIDATION_ERROR", `Servono da ${L.minQuestions} a ${L.maxQuestions} domande`);
+  }
+  const questions = raw.map((q, i): AiQuestion => {
+    const label = `Domanda ${i + 1}`;
+    const options = Array.isArray(q?.options) ? q.options : [];
+    if (options.length < L.minOptions || options.length > L.maxOptions) {
+      throw new ApiErrorException("VALIDATION_ERROR", `${label}: servono da ${L.minOptions} a ${L.maxOptions} opzioni`);
+    }
+    const normalized = options.map((o) => ({
+      id: askText(o?.id, `${label}: id dell'opzione`, L.id),
+      label: askText(o?.label, `${label}: label dell'opzione`, L.label),
+      consequence: askText(o?.consequence, `${label}: consequence dell'opzione`, L.consequence),
+    }));
+    assertUnique(normalized.map((o) => o.id), `${label}: opzioni`);
+    const recommended = typeof q?.recommended === "string" ? q.recommended.trim() : "";
+    if (!normalized.some((o) => o.id === recommended)) {
+      throw new ApiErrorException("VALIDATION_ERROR", `${label}: recommended deve essere l'id di una delle opzioni`);
+    }
+    return {
+      id: askText(q?.id, `${label}: id`, L.id),
+      text: askText(q?.text, `${label}: text`, L.text),
+      context: askText(q?.context, `${label}: context`, L.context),
+      options: normalized,
+      recommended,
+      recommendationReason: askText(q?.recommendationReason, `${label}: recommendationReason`, L.recommendationReason),
+      allowFreeText: q?.allowFreeText !== false,
+    };
+  });
+  assertUnique(questions.map((q) => q.id), "Domande");
+  return { summary, questions };
+}
+
+/** Body markdown del commento ai_question, leggibile anche senza il modulo della UI. */
+function questionBody(set: AiQuestionSet): string {
+  const lines = [`**Domande del triage (round ${set.round} di ${AI_ASK_MAX_ROUNDS})**`, "", set.summary, ""];
+  set.questions.forEach((q, i) => {
+    lines.push(`**${i + 1}. ${q.text}**`, q.context);
+    for (const o of q.options) {
+      if (o.id === q.recommended) {
+        lines.push(`- **${o.id}. ${o.label}** — ${o.consequence}. ⭐ *Consigliata: ${q.recommendationReason}*`);
+      } else {
+        lines.push(`- ${o.id}. ${o.label} — ${o.consequence}`);
+      }
+    }
+    lines.push("");
+  });
+  lines.push('Rispondi dal modulo, oppure con un commento (per esempio "1B, 2A" o "tutte ok").');
+  return lines.join("\n");
+}
+
+/** Chi riceve l'avviso delle domande: l'admin che segue l'AI, altrimenti chi ha creato il task. */
+function askRecipient(task: { aiWatcherId: string | null; ownerId: string | null }): string | null {
+  return task.aiWatcherId ?? task.ownerId ?? null;
+}
+
+/**
+ * ai_ask: il triage fa domande bloccanti all'umano. Il passo si chiude (blocco
+ * rilasciato, sessione chiusa con esito `asked`), il task resta in Draft in
+ * attesa di risposta (non fermato) e riparte da solo alla risposta.
+ */
+export async function askAiQuestions(taskId: string, input: AiAskInput, actor: Actor) {
+  const task = await loadTask(taskId);
+  assertAiEnabled(task);
+  const { summary, questions } = validateAsk(input);
+  if (task.aiFailedAt) throw new ApiErrorException("CONFLICT", "Percorso AI fermato: riprendilo prima di continuare");
+  if (task.aiWaitingCommentId) throw new ApiErrorException("CONFLICT", "C'e' gia' una domanda in attesa di risposta su questo task");
+  if (!isRunFresh(task)) {
+    throw new ApiErrorException("CONFLICT", "Nessun passo preso in carico: chiama ai_start_step prima di ai_ask");
+  }
+  if (task.aiRunStep !== "triage") {
+    throw new ApiErrorException("VALIDATION_ERROR", "Solo il passo triage puo' fare domande con ai_ask");
+  }
+  await currentStep(task);
+  if (task.aiAskRounds >= AI_ASK_MAX_ROUNDS) {
+    throw new ApiErrorException(
+      "MAX_ROUNDS",
+      `Gia' fatti ${AI_ASK_MAX_ROUNDS} round di domande: chiudi il passo con ai_fail spiegando cosa manca`,
+    );
+  }
+
+  const round = task.aiAskRounds + 1;
+  const set: AiQuestionSet = { summary, questions, round };
+  const comment = await addComment(taskId, questionBody(set), actor, { kind: "ai_question", structured: set });
+  await prisma.task.update({
+    where: { id: taskId },
+    data: {
+      aiWaitingCommentId: comment.id,
+      aiWaitingRound: round,
+      aiAskedAt: new Date(),
+      aiAskRounds: round,
+      aiRunStep: null,
+      aiRunStartedAt: null,
+    },
+  });
+  await closeOpenAiSession(taskId, "asked");
+  const n = questions.length;
+  await emitEvent({
+    projectId: task.projectId,
+    taskId,
+    type: "ai.asked",
+    actor,
+    recipientId: askRecipient(task),
+    data: {
+      title: task.title,
+      parentId: task.parentId,
+      aiStep: "triage",
+      excerpt: `Il triage di "${task.title}" ha ${n} ${n === 1 ? "domanda" : "domande"}`,
+    },
+  });
+  return { ok: true as const, commentId: comment.id, round };
+}
+
+/** Body del commento ai_answer: le risposte in chiaro (q1: B – label). */
+function answerBody(set: AiQuestionSet, answers: AiAnswer[]): string {
+  const byId = new Map(answers.map((a) => [a.questionId, a]));
+  const lines = [`**Risposte alle domande del triage (round ${set.round})**`, ""];
+  for (const q of set.questions) {
+    const a = byId.get(q.id);
+    if (!a) {
+      lines.push(`- ${q.id}: nessuna risposta (vale la consigliata)`);
+    } else if (a.optionId === null) {
+      lines.push(`- ${q.id}: Altro – ${a.freeText}`);
+    } else {
+      const option = q.options.find((o) => o.id === a.optionId)!;
+      lines.push(`- ${q.id}: ${option.id} – ${option.label}${a.freeText ? ` (${a.freeText})` : ""}`);
+    }
+  }
+  if (answers.length === 0) lines.push("", "Analisi rilanciata senza risposte: valgono le opzioni consigliate.");
+  return lines.join("\n");
+}
+
+function validateAnswers(set: AiQuestionSet, raw: unknown): AiAnswer[] {
+  if (!Array.isArray(raw)) throw new ApiErrorException("VALIDATION_ERROR", "answers deve essere un elenco");
+  const answers = raw.map((a: any): AiAnswer => {
+    const question = set.questions.find((q) => q.id === a?.questionId);
+    if (!question) throw new ApiErrorException("VALIDATION_ERROR", `Domanda sconosciuta: ${String(a?.questionId)}`);
+    const freeText = typeof a?.freeText === "string" ? a.freeText.trim() : "";
+    if (freeText.length > AI_ASK_LIMITS.freeText) {
+      throw new ApiErrorException("VALIDATION_ERROR", `${question.id}: massimo ${AI_ASK_LIMITS.freeText} caratteri`);
+    }
+    const optionId = a?.optionId ?? null;
+    if (optionId === null) {
+      if (!question.allowFreeText) throw new ApiErrorException("VALIDATION_ERROR", `${question.id}: scegli una delle opzioni`);
+      if (!freeText) throw new ApiErrorException("VALIDATION_ERROR", `${question.id}: scrivi la risposta in "Altro"`);
+      return { questionId: question.id, optionId: null, freeText };
+    }
+    if (!question.options.some((o) => o.id === optionId)) {
+      throw new ApiErrorException("VALIDATION_ERROR", `${question.id}: opzione sconosciuta ${String(optionId)}`);
+    }
+    return freeText ? { questionId: question.id, optionId, freeText } : { questionId: question.id, optionId };
+  });
+  assertUnique(answers.map((a) => a.questionId), "Risposte");
+  return answers;
+}
+
+/**
+ * Risposta dell'umano alle domande in attesa (POST /tasks/:taskId/ai/answer):
+ * commento ai_answer. Come ogni commento di un utente su un task in attesa,
+ * azzera l'attesa e riavvia il triage (vedi resumeAfterAnswer). `answers`
+ * vuoto = "Rilancia analisi": valgono le consigliate.
+ */
+export async function answerAiQuestions(taskId: string, rawAnswers: unknown, actor: Actor) {
+  const task = await loadTask(taskId);
+  if (!task) throw new ApiErrorException("NOT_FOUND", "Task non trovato");
+  if (!task.aiWaitingCommentId) throw new ApiErrorException("CONFLICT", "Nessuna domanda del triage in attesa di risposta");
+  const question = await prisma.comment.findUnique({ where: { id: task.aiWaitingCommentId } });
+  let set: AiQuestionSet | null = null;
+  try {
+    set = question?.structured ? (JSON.parse(question.structured) as AiQuestionSet) : null;
+  } catch {
+    set = null;
+  }
+  if (!set) set = { summary: "", questions: [], round: task.aiWaitingRound ?? 1 };
+  const answers = validateAnswers(set, rawAnswers);
+  const structured: AiAnswerSet = { questionCommentId: task.aiWaitingCommentId, round: set.round, answers };
+  const comment = await addComment(taskId, answerBody(set, answers), actor, { kind: "ai_answer", structured });
+  return { comment, task: await getTask(taskId) };
 }
 
 /**
@@ -516,6 +733,9 @@ export async function takeOverAiTask(taskId: string, userId: string, actor: Acto
       aiRunStep: null,
       aiRunStartedAt: null,
       aiRunRevokedAt: null,
+      aiWaitingCommentId: null,
+      aiWaitingRound: null,
+      aiAskedAt: null,
     },
   });
   const from = aiSummary(task.aiEnabled, steps, task.aiNotify);

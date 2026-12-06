@@ -19,6 +19,7 @@ export const ACTIVITY_KEYS: Record<TaskEventType, ActivityKey> = {
   "attachment.deleted": "attachmentDeleted",
   "ai.step_started": "aiStarted",
   "ai.failed": "aiFailed",
+  "ai.asked": "aiAsked",
 };
 
 /** Sostituisce i segnaposto `{nome}` nei messaggi i18n. */

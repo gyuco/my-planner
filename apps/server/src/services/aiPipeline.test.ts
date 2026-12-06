@@ -4,7 +4,7 @@ import { prisma } from "../lib/prisma.js";
 import { setBackgroundRunner } from "../lib/email/provider.js";
 import { createProject, createTask, getTask, moveTask, setTaskAi, updateProject } from "./taskService.js";
 import { createUser } from "./userService.js";
-import { completeAiStep, failAiStep, listAiQueue, startAiStep, takeOverAiTask } from "./aiService.js";
+import { answerAiQuestions, askAiQuestions, completeAiStep, failAiStep, listAiQueue, startAiStep, takeOverAiTask } from "./aiService.js";
 import { dispatchTask, setRoutineConfig, startInteractiveSession } from "./aiRoutineService.js";
 import { taskAiInputSchema, projectUpdateInputSchema } from "../lib/validation.js";
 
@@ -317,6 +317,66 @@ describe("PR del coder AI o umana", () => {
     await setTaskAi(human.id, { enabled: true, pipeline: AI_PRESET_PIPELINES.reviewer_only }, admin.id);
     await prisma.task.update({ where: { id: human.id }, data: { aiPrUrl: "https://github.com/gyuco/clinica/pull/4" } });
     expect((await getTask(human.id)).ai.prFromAiCoder).toBe(false);
+  });
+});
+
+describe("risposta alle domande del triage e modalita' (lotti C + D)", () => {
+  const ASK = {
+    summary: "Dove va il filtro?",
+    questions: [
+      {
+        id: "q1",
+        text: "Filtro anche per gli admin?",
+        context: "Oggi gli admin vedono tutto.",
+        options: [
+          { id: "A", label: "Si'", consequence: "Filtro per tutti" },
+          { id: "B", label: "No", consequence: "Opzione in piu'" },
+        ],
+        recommended: "B",
+        recommendationReason: "Comportamento attuale",
+      },
+    ],
+  };
+
+  async function waitingTask(pipeline: { triage: "auto" | "manual"; coder: "auto" | "manual" | "off"; reviewer: "auto" | "manual" | "off" }) {
+    const ctx = await setup();
+    await setTaskAi(ctx.task.id, { enabled: true, pipeline }, ctx.admin.id);
+    await configureRoutines();
+    await startAiStep(ctx.task.id, MCP);
+    await askAiQuestions(ctx.task.id, ASK, MCP);
+    await flush();
+    fires = [];
+    return ctx;
+  }
+
+  it("con il triage manual la risposta riavvia comunque il triage (force + resume)", async () => {
+    const { admin, task } = await waitingTask({ triage: "manual", coder: "auto", reviewer: "auto" });
+    await answerAiQuestions(task.id, [], user(admin.id));
+    await flush();
+    expect(fires).toHaveLength(1);
+    expect(payload(fires[0]).json).toMatchObject({ step: "TRIAGE", resume: true, pipeline: { triage: "manual" } });
+    expect((await getTask(task.id)).ai.waiting).toBeNull();
+  });
+
+  it("con il triage diventato off la risposta azzera l'attesa ma non avvia nulla", async () => {
+    const { admin, task } = await waitingTask({ triage: "auto", coder: "auto", reviewer: "auto" });
+    await prisma.task.update({
+      where: { id: task.id },
+      data: { aiSteps: "coder,reviewer", aiPipeline: JSON.stringify({ triage: "off", coder: "auto", reviewer: "auto" }) },
+    });
+    await answerAiQuestions(task.id, [], user(admin.id));
+    await flush();
+    expect(fires).toHaveLength(0);
+    const t = await getTask(task.id);
+    expect(t.ai.waiting).toBeNull();
+    expect(t.status).toBe("draft");
+  });
+
+  it("un task in attesa non parte con Avvia (manual) senza la risposta", async () => {
+    const { task } = await waitingTask({ triage: "manual", coder: "auto", reviewer: "auto" });
+    const res = await dispatchTask(task.id, { manual: true });
+    expect(res.fired).toBe(false);
+    expect(fires).toHaveLength(0);
   });
 });
 

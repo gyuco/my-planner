@@ -33,6 +33,8 @@ describe("gestione AI del task", () => {
       sessions: [],
       pipeline: { triage: "off", coder: "off", reviewer: "off" },
       prFromAiCoder: false,
+      waiting: null,
+      askRounds: 0,
     });
   });
 

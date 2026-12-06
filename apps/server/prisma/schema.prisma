@@ -200,6 +200,12 @@ model Task {
   // registrati con ai_complete_step / ai_fail e passati alle routine.
   aiBranch String?
   aiPrUrl  String?
+  // Domande del triage (ai_ask): commento ai_question in attesa di risposta
+  // (null = nessuna attesa), suo round e data; round gia' fatti (max 3).
+  aiWaitingCommentId String?
+  aiWaitingRound     Int?
+  aiAskedAt          DateTime?
+  aiAskRounds        Int       @default(0)
 
   // Sotto-task: un solo livello di annidamento (una subtask non puo' a sua
   // volta avere subtasks, vedi validazione in taskService.ts). Nessun
@@ -273,6 +279,13 @@ model Comment {
   task      Task     @relation(fields: [taskId], references: [id])
   body      String
   createdAt DateTime @default(now())
+  // Tipo: comment | ai_question | ai_answer | ai_complete | ai_reject | ai_fail.
+  // structured: JSON (domande di ai_ask, risposte). authorRole: admin |
+  // member | agent | system (null per i commenti precedenti).
+  kind       String  @default("comment")
+  structured String?
+  authorId   String?
+  authorRole String?
 }
 
 // Singleton (id sempre "singleton"): configurazione globale del backend di

@@ -20,6 +20,7 @@ import type {
   TaskComplexity,
   TaskType,
   TaskDependency,
+  AiAnswer,
   Comment,
   Attachment,
   StorageSettings,
@@ -225,6 +226,14 @@ export function removeAiRoutine(step: AiRoutineStep): Promise<AiRoutineConfig> {
 /** Avvia subito la routine del passo in attesa del task (solo admin). */
 export function dispatchAiTask(taskId: string, input?: AiDispatchInput): Promise<AiDispatchResult> {
   return apiFetch(`/tasks/${taskId}/ai/dispatch`, { method: "POST", ...(input ? { body: JSON.stringify(input) } : {}) });
+}
+
+/**
+ * Risponde alle domande del triage in attesa (commento ai_answer): il triage
+ * riparte. `answers` vuoto = "Rilancia analisi" (valgono le consigliate).
+ */
+export function answerAiQuestions(taskId: string, answers: AiAnswer[]): Promise<{ comment: Comment; task: Task }> {
+  return apiFetch(`/tasks/${taskId}/ai/answer`, { method: "POST", body: JSON.stringify({ answers }) });
 }
 
 /** "Rilancia" un task AI bloccato: stesso passo, resume, nota facoltativa per questo avvio (solo admin). */

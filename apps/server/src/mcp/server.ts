@@ -19,7 +19,7 @@ import {
   createSubtasks,
 } from "../services/taskService.js";
 import { createAttachment, listAttachments, getAttachmentOrThrow, getAttachmentUrl } from "../services/attachmentService.js";
-import { completeAiStep, failAiStep, heartbeatAiStep, listAiQueue, rejectAiStep, startAiStep } from "../services/aiService.js";
+import { askAiQuestions, completeAiStep, failAiStep, heartbeatAiStep, listAiQueue, rejectAiStep, startAiStep } from "../services/aiService.js";
 import { aiWorkerInstructions } from "../services/aiInstructions.js";
 import { parseProjectRepos } from "../services/projectSerializer.js";
 import { AI_STEPS } from "@my-planner/core";
@@ -572,6 +572,40 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
       withErrors(async () => {
         await assertTaskInProject(taskId);
         return failAiStep(taskId, reason, MCP_ACTOR, { branch, prUrl });
+      })
+  );
+
+  // Domande del triage: lo schema descrive la forma, i limiti li verifica il
+  // service (VALIDATION_ERROR nell'envelope, come gli altri tool).
+  server.tool(
+    "ai_ask",
+    "Solo per il passo triage preso in carico con ai_start_step: fa da 1 a 5 domande BLOCCANTI all'umano e chiude il " +
+      "passo (dopo la chiamata termina, senza ai_complete_step). summary: 1-3 frasi su cosa hai capito. Ogni domanda: " +
+      "id unico (q1, q2...), text (max 300), context (max 600), options da 2 a 4 ({id A-D, label max 200, consequence " +
+      "max 300}), recommended (id dell'opzione consigliata), recommendationReason (max 300), allowFreeText (default true). " +
+      "Il task resta in Draft in attesa di risposta (commento ai_question) e il triage riparte da solo quando l'umano " +
+      "risponde (commenti ai_answer o commenti liberi). Al massimo 3 round: al quarto risponde MAX_ROUNDS e va chiuso con " +
+      "ai_fail. Errori: CONFLICT se il passo non e' preso in carico o c'e' gia' una domanda in attesa, VALIDATION_ERROR " +
+      "per input non valido o passo diverso dal triage. Restituisce { ok, commentId, round }.",
+    {
+      taskId: z.string(),
+      summary: z.string(),
+      questions: z.array(
+        z.object({
+          id: z.string(),
+          text: z.string(),
+          context: z.string(),
+          options: z.array(z.object({ id: z.string(), label: z.string(), consequence: z.string() })),
+          recommended: z.string(),
+          recommendationReason: z.string(),
+          allowFreeText: z.boolean().optional(),
+        }),
+      ),
+    },
+    async ({ taskId, summary, questions }) =>
+      withErrors(async () => {
+        await assertTaskInProject(taskId);
+        return askAiQuestions(taskId, { summary, questions }, MCP_ACTOR);
       })
   );
 
