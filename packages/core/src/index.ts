@@ -164,7 +164,7 @@ export interface AiRoutineSessionResult {
 }
 
 /** Esito di una sessione AI del task (null finche' la sessione e' aperta). */
-export const AI_SESSION_OUTCOMES = ["completed", "rejected", "failed", "interactive"] as const;
+export const AI_SESSION_OUTCOMES = ["completed", "rejected", "failed", "interactive", "asked"] as const;
 export type AiSessionOutcome = (typeof AI_SESSION_OUTCOMES)[number];
 
 /** Voce dello storico degli avvii di un task (`ai.sessions`, piu' recenti prima). */
@@ -284,6 +284,10 @@ export interface TaskAi {
   prUrl?: string | null;
   /** Storico degli avvii delle routine sul task, piu' recenti prima (max AI_SESSIONS_LIMIT). */
   sessions?: AiSessionEntry[];
+  /** Domande del triage in attesa di risposta (ai_ask): il task riparte da solo alla risposta. */
+  waiting?: AiWaiting | null;
+  /** Round di domande gia' fatti dal triage (al massimo AI_ASK_MAX_ROUNDS). */
+  askRounds?: number;
 }
 
 /** Input di PUT /tasks/:taskId/ai (solo admin). */
@@ -301,7 +305,7 @@ export interface TaskAiInput {
  * nessun passo parte da quella colonna (es. `in_progress`, `done`).
  */
 export function aiPendingStep(task: { status: string; ai?: TaskAi | null }, now = Date.now()): AiStep | null {
-  if (!task.ai?.enabled || task.ai.failure) return null;
+  if (!task.ai?.enabled || task.ai.failure || task.ai.waiting) return null;
   if (aiRunningStep(task, now)) return null;
   return task.ai.steps.find((step) => AI_STEP_STATUS[step] === task.status) ?? null;
 }
@@ -546,11 +550,92 @@ export interface ProjectToken {
   revokedAt: string | null;
 }
 
+/**
+ * Tipo di un commento: `comment` (libero) oppure scritto dal flusso AI:
+ * domande del triage (`ai_question`), risposte dell'umano (`ai_answer`) ed
+ * esiti dei passi (`ai_complete`, `ai_reject`, `ai_fail`).
+ */
+export const COMMENT_KINDS = ["comment", "ai_question", "ai_answer", "ai_complete", "ai_reject", "ai_fail"] as const;
+export type CommentKind = (typeof COMMENT_KINDS)[number];
+
+/** Ruolo dell'autore di un commento nel progetto (null per i commenti precedenti). */
+export type CommentAuthorRole = "admin" | "member" | "agent" | "system";
+
 export interface Comment {
   id: string;
   taskId: string;
   body: string;
   createdAt: string;
+  kind: CommentKind;
+  /** Dati strutturati (AiQuestionSet per ai_question, AiAnswerSet per ai_answer), null se assenti. */
+  structured: unknown | null;
+  authorRole: CommentAuthorRole | null;
+}
+
+// --- Domande del triage (ai_ask) --------------------------------------------
+
+/** Round di domande ammessi per task (al quarto ai_ask risponde MAX_ROUNDS). */
+export const AI_ASK_MAX_ROUNDS = 3;
+/** Limiti di ai_ask. */
+export const AI_ASK_LIMITS = {
+  minQuestions: 1,
+  maxQuestions: 5,
+  minOptions: 2,
+  maxOptions: 4,
+  summary: 1000,
+  id: 20,
+  text: 300,
+  context: 600,
+  label: 200,
+  consequence: 300,
+  recommendationReason: 300,
+  freeText: 2000,
+} as const;
+
+export interface AiQuestionOption {
+  id: string;
+  label: string;
+  consequence: string;
+}
+
+export interface AiQuestion {
+  id: string;
+  text: string;
+  context: string;
+  options: AiQuestionOption[];
+  /** id dell'opzione consigliata. */
+  recommended: string;
+  recommendationReason: string;
+  /** Ammessa una risposta libera ("Altro"); default true. */
+  allowFreeText: boolean;
+}
+
+/** `structured` di un commento `ai_question`. */
+export interface AiQuestionSet {
+  summary: string;
+  questions: AiQuestion[];
+  round: number;
+}
+
+export interface AiAnswer {
+  questionId: string;
+  /** null = risposta libera ("Altro"): serve freeText. */
+  optionId: string | null;
+  freeText?: string;
+}
+
+/** `structured` di un commento `ai_answer`. */
+export interface AiAnswerSet {
+  questionCommentId: string;
+  round: number;
+  answers: AiAnswer[];
+}
+
+/** Stato di attesa del task dopo ai_ask (TaskAi.waiting). */
+export interface AiWaiting {
+  commentId: string;
+  round: number;
+  askedAt: string;
 }
 
 /**
@@ -571,6 +656,7 @@ export const TASK_EVENT_TYPES = [
   "attachment.deleted",
   "ai.step_started",
   "ai.failed",
+  "ai.asked",
 ] as const;
 
 export type TaskEventType = (typeof TASK_EVENT_TYPES)[number];
@@ -585,6 +671,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "task.assigned",
   "comment.created",
   "ai.failed",
+  "ai.asked",
 ] as const satisfies readonly TaskEventType[];
 
 /** Campi del task tracciati da un evento `task.updated`. */
@@ -686,6 +773,7 @@ export type ErrorCode =
   | "ATTACHMENT_TOO_LARGE"
   | "ATTACHMENT_TYPE_NOT_ALLOWED"
   | "CONFLICT"
+  | "MAX_ROUNDS"
   | "EMAIL_SEND_FAILED"
   | "VOICE_UNAVAILABLE"
   | "VOICE_PROVIDER_ERROR"
@@ -737,6 +825,7 @@ export const HTTP_STATUS_BY_ERROR_CODE: Record<ErrorCode, number> = {
   ATTACHMENT_TOO_LARGE: 413,
   ATTACHMENT_TYPE_NOT_ALLOWED: 415,
   CONFLICT: 409,
+  MAX_ROUNDS: 409,
   EMAIL_SEND_FAILED: 502,
   VOICE_UNAVAILABLE: 503,
   VOICE_PROVIDER_ERROR: 502,

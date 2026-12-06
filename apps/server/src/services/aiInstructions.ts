@@ -23,6 +23,9 @@ const STEP_GUIDE: Record<AiStep, string[]> = {
     "  Causa probabile (per i bug), Proposta di soluzione, Criteri di accettazione verificabili, Rischi, Fuori scope.",
     "- Imposta type (bug | feature | analysis), priority, complexity (Fibonacci 1-21) e tags coerenti.",
     "- Se il task e' troppo grande, proponi la scomposizione in sotto-task nel riepilogo (non crearle se non richiesto).",
+    "- Solo per dubbi BLOCCANTI (cambiano scope, dati, permessi o comportamento e non si deducono dal codice) usa ai_ask:",
+    "  da 1 a 5 domande con 2-4 opzioni e quella consigliata; chiude il passo, il task resta in Draft in attesa di",
+    "  risposta e il triage riparte quando l'umano risponde (al massimo 3 round, poi ai_fail).",
     "- Chiudi con ai_complete_step: riepilogo breve di cosa hai capito e deciso.",
   ],
   coder: [

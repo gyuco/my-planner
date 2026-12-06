@@ -91,6 +91,7 @@ import {
   aiRoutineSessionInputSchema,
   dependencyInputSchema,
   commentInputSchema,
+  aiAnswerInputSchema,
   projectNameInputSchema,
   projectUpdateInputSchema,
   projectTokenInputSchema,
@@ -115,6 +116,7 @@ import {
   similarTasksInputSchema,
 } from "../lib/validation.js";
 import { prisma } from "../lib/prisma.js";
+import { answerAiQuestions } from "../services/aiService.js";
 import { hashToken, listUserMcpTokens, revokeUserMcpToken } from "../mcp/auth.js";
 import { getVapidPublicKey, listDevices, removeDevice, sendTestPush, subscribeDevice } from "../services/pushService.js";
 import {
@@ -485,6 +487,14 @@ export function buildRestApp() {
     assertAdmin(user);
     await assertTaskAccess(user, c.req.param("taskId"));
     return c.json(await dispatchTask(c.req.param("taskId"), { force: true }));
+  });
+
+  // Risposta alle domande del triage (membri e admin): commento ai_answer, il triage riparte.
+  app.post("/tasks/:taskId/ai/answer", async (c) => {
+    const user = c.get("user");
+    await assertTaskAccess(user, c.req.param("taskId"));
+    const { answers } = aiAnswerInputSchema.parse(await c.req.json().catch(() => ({})));
+    return c.json(await answerAiQuestions(c.req.param("taskId"), answers, userActor(user)), 201);
   });
 
   app.delete("/tasks/:taskId", async (c) => {

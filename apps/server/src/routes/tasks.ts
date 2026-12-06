@@ -31,7 +31,9 @@ import {
   dependencyInputSchema,
   commentInputSchema,
   createSubtasksInputSchema,
+  aiAnswerInputSchema,
 } from "../lib/validation.js";
+import { answerAiQuestions } from "../services/aiService.js";
 
 export async function taskRoutes(app: FastifyInstance) {
   app.get("/projects/:projectId/tasks", { onRequest: [app.authenticate] }, async (req) => {
@@ -78,6 +80,16 @@ export async function taskRoutes(app: FastifyInstance) {
     assertAdmin(user);
     await assertTaskAccess(user, taskId);
     return dispatchTask(taskId, { force: true });
+  });
+
+  // Risposta alle domande del triage (membri e admin del progetto): commento
+  // ai_answer, l'attesa si azzera e il triage riparte.
+  app.post("/tasks/:taskId/ai/answer", { onRequest: [app.authenticate] }, async (req, reply) => {
+    const { taskId } = req.params as { taskId: string };
+    const user = (req as any).authUser;
+    await assertTaskAccess(user, taskId);
+    const { answers } = aiAnswerInputSchema.parse(req.body ?? {});
+    return reply.code(201).send(await answerAiQuestions(taskId, answers, userActor(user)));
   });
 
   app.patch("/tasks/:taskId", { onRequest: [app.authenticate] }, async (req) => {

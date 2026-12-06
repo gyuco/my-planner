@@ -30,6 +30,8 @@ describe("gestione AI del task", () => {
       branch: null,
       prUrl: null,
       sessions: [],
+      waiting: null,
+      askRounds: 0,
     });
   });
 

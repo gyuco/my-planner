@@ -13,7 +13,7 @@ import {
 import { prisma } from "../lib/prisma.js";
 import { decryptSecret, encryptSecret } from "../lib/secretBox.js";
 import { runInBackground } from "../lib/email/provider.js";
-import { markAiStepFailed } from "./aiService.js";
+import { markAiStepFailed, WAITING_MESSAGE } from "./aiService.js";
 import { computeBlockedByOpenCount } from "./taskService.js";
 import { ROUTINE_PROMPTS } from "./routinePrompts.js";
 import { SYSTEM_ACTOR, type RecordTaskEventInput } from "./notificationService.js";
@@ -204,14 +204,14 @@ async function loadTask(taskId: string) {
 }
 
 /** Payload dell'avvio di un passo: "My Planner: <passo>." e il JSON del task. */
-export function buildStepPayload(task: TaskWithProject, step: AiStep): string {
+export function buildStepPayload(task: TaskWithProject, step: AiStep, resume = false): string {
   return payloadText(`My Planner: ${step}.`, {
     projectId: task.projectId,
     projectName: task.project.name,
     taskId: task.id,
     step: step.toUpperCase(),
     attempt: task.aiRejectCount + 1,
-    resume: false,
+    resume,
     note: task.aiNote ?? null,
     branch: task.aiBranch ?? null,
     prUrl: task.aiPrUrl ?? null,
@@ -226,7 +226,10 @@ export function buildStepPayload(task: TaskWithProject, step: AiStep): string {
  * la routine del passo non e' configurata. Coder e reviewer su un progetto
  * senza repository fermano il passo con NO_REPO_FAIL_REASON.
  */
-export async function dispatchTask(taskId: string, options: { force?: boolean } = {}): Promise<AiDispatchResult> {
+export async function dispatchTask(
+  taskId: string,
+  options: { force?: boolean; resume?: boolean } = {},
+): Promise<AiDispatchResult> {
   const task = await loadTask(taskId);
   if (!task) throw new ApiErrorException("NOT_FOUND", "Task non trovato");
   const result = (step: AiStep | null, reason: string): AiDispatchResult => ({
@@ -240,6 +243,7 @@ export async function dispatchTask(taskId: string, options: { force?: boolean } 
   if (!task.aiEnabled) return result(null, "Il task non e' gestito da AI");
   if (task.project.archived) return result(null, "Il progetto e' archiviato");
   if (task.aiFailedAt) return result(null, `Percorso AI fermato: ${task.aiFailReason ?? ""}`.trim());
+  if (task.aiWaitingCommentId && !options.resume) return result("triage", WAITING_MESSAGE);
   const step = normalizeAiSteps(task.aiSteps.split(",")).find((s) => AI_STEP_STATUS[s] === task.status) ?? null;
   if (!step) return result(null, "Nessun passo AI in attesa nella colonna corrente");
   if (task.aiRunStep && task.aiRunStartedAt && Date.now() - task.aiRunStartedAt.getTime() < AI_RUN_TTL_MS) {
@@ -263,7 +267,7 @@ export async function dispatchTask(taskId: string, options: { force?: boolean } 
     return result(step, NO_REPO_FAIL_REASON);
   }
 
-  const fired = await fireRoutine(routine, buildStepPayload(task, step));
+  const fired = await fireRoutine(routine, buildStepPayload(task, step, Boolean(options.resume)));
   if (!fired.ok) return result(step, fired.reason);
 
   await prisma.aiSession.create({
@@ -285,6 +289,10 @@ function isAiRelevant(input: RecordTaskEventInput): boolean {
  * routine per il task dell'evento. Non lancia mai.
  */
 export async function queueAiDispatch(input: RecordTaskEventInput): Promise<void> {
+  if (input.taskId && input.type === "comment.created" && input.actor.type === "user") {
+    await resumeAfterAnswer(input.taskId);
+    return;
+  }
   if (!input.taskId || !isAiRelevant(input)) return;
   const configured = await prisma.aiRoutine.count({ where: { step: { in: ["triage", "coder", "reviewer"] } } });
   if (configured === 0) return;
@@ -345,4 +353,21 @@ export async function startInteractiveSession(
     });
   }
   return { sessionUrl: fired.sessionUrl };
+}
+
+/**
+ * Un utente ha commentato (risposta dal modulo o commento libero) un task in
+ * attesa delle risposte al triage, ancora in Draft: azzera l'attesa e
+ * riavvia il triage in background con `resume: true`. L'azzeramento e'
+ * condizionato, quindi con piu' commenti di fila la routine parte una volta
+ * sola (la sessione li legge tutti con list_comments).
+ */
+export async function resumeAfterAnswer(taskId: string): Promise<boolean> {
+  const cleared = await prisma.task.updateMany({
+    where: { id: taskId, aiWaitingCommentId: { not: null }, status: "draft" },
+    data: { aiWaitingCommentId: null, aiWaitingRound: null, aiAskedAt: null },
+  });
+  if (cleared.count === 0) return false;
+  runInBackground("ripresa del triage dopo la risposta fallita", () => dispatchTask(taskId, { force: true, resume: true }));
+  return true;
 }

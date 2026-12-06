@@ -4,6 +4,10 @@ import {
   AI_SESSIONS_LIMIT,
   AI_STEPS,
   ApiErrorException,
+  COMMENT_KINDS,
+  type Comment,
+  type CommentAuthorRole,
+  type CommentKind,
   normalizeAiSteps,
   type TaskAi,
   type TaskAiInput,
@@ -110,6 +114,14 @@ function serializeAi(task: any): TaskAi {
       outcome: s.outcome ?? null,
       closedAt: s.closedAt ? new Date(s.closedAt).toISOString() : null,
     })),
+    waiting: task.aiWaitingCommentId
+      ? {
+          commentId: task.aiWaitingCommentId,
+          round: task.aiWaitingRound ?? 1,
+          askedAt: new Date(task.aiAskedAt ?? task.updatedAt ?? Date.now()).toISOString(),
+        }
+      : null,
+    askRounds: task.aiAskRounds ?? 0,
   };
 }
 
@@ -119,8 +131,10 @@ function serializeTask(task: any): any {
     aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiNote,
     aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason,
     aiBranch, aiPrUrl, aiSessions,
+    aiWaitingCommentId, aiWaitingRound, aiAskedAt, aiAskRounds,
     ...rest
   } = task;
+  void [aiWaitingCommentId, aiWaitingRound, aiAskedAt, aiAskRounds];
   void [aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason];
   void [aiBranch, aiPrUrl, aiSessions, aiNote];
   const out: any = { ...rest, tags: tagsToArray(tags ?? "") };
@@ -757,6 +771,11 @@ export async function moveTask(
   if (actor.type === "user" && existing.status !== status && (existing.aiRunStep || existing.aiFailedAt)) {
     Object.assign(data, { aiRunStep: null, aiRunStartedAt: null, aiFailedAt: null, aiFailReason: null });
   }
+  // Spostato a mano mentre aspetta le risposte al triage: l'attesa si azzera
+  // e il triage non riprende (le domande restano senza risposta).
+  if (actor.type !== "mcp" && existing.status !== status && existing.aiWaitingCommentId) {
+    Object.assign(data, { aiWaitingCommentId: null, aiWaitingRound: null, aiAskedAt: null });
+  }
   const updated = await prisma.task.update({
     where: { id: taskId },
     data,
@@ -1126,12 +1145,60 @@ export async function listBlockers(taskId: string) {
 // Commenti
 // ---------------------------------------------------------------------------
 
-export async function addComment(taskId: string, body: string, actor: Actor = SYSTEM_ACTOR) {
+/** Ruolo dell'autore di un commento nel progetto: agente MCP, sistema, admin o membro. */
+async function commentAuthorRole(actor: Actor): Promise<CommentAuthorRole> {
+  if (actor.type === "mcp") return "agent";
+  if (actor.type === "system") return "system";
+  const user = await prisma.user.findUnique({ where: { id: actor.id }, select: { role: true } });
+  return user?.role === "admin" ? "admin" : "member";
+}
+
+/** Commento del DB -> API: `structured` come oggetto JSON (null se assente o illeggibile). */
+export function serializeComment(comment: any): Comment {
+  let structured: unknown = null;
+  if (comment.structured) {
+    try {
+      structured = JSON.parse(comment.structured);
+    } catch {
+      structured = null;
+    }
+  }
+  return {
+    id: comment.id,
+    taskId: comment.taskId,
+    body: comment.body,
+    createdAt: new Date(comment.createdAt).toISOString(),
+    kind: (COMMENT_KINDS as readonly string[]).includes(comment.kind) ? comment.kind : "comment",
+    structured,
+    authorRole: comment.authorRole ?? null,
+  };
+}
+
+/**
+ * Aggiunge un commento. `kind` e `structured` per i commenti del flusso AI
+ * (domande del triage, risposte, esiti dei passi); il ruolo dell'autore si
+ * ricava dall'attore.
+ */
+export async function addComment(
+  taskId: string,
+  body: string,
+  actor: Actor = SYSTEM_ACTOR,
+  options: { kind?: CommentKind; structured?: unknown } = {},
+) {
   const task = await getTaskOrThrow(taskId);
   if (!body || body.trim().length === 0) {
     throw new ApiErrorException("VALIDATION_ERROR", "body del commento non può essere vuoto");
   }
-  const comment = await prisma.comment.create({ data: { taskId, body } });
+  const comment = await prisma.comment.create({
+    data: {
+      taskId,
+      body,
+      kind: options.kind ?? "comment",
+      structured: options.structured === undefined ? null : JSON.stringify(options.structured),
+      authorId: actor.type === "user" ? actor.id : null,
+      authorRole: await commentAuthorRole(actor),
+    },
+  });
 
   await emitEvent({
     projectId: task.projectId,
@@ -1142,10 +1209,11 @@ export async function addComment(taskId: string, body: string, actor: Actor = SY
     data: { title: task.title, excerpt: body.slice(0, 200) },
   });
 
-  return comment;
+  return serializeComment(comment);
 }
 
 export async function listComments(taskId: string) {
   await getTaskOrThrow(taskId);
-  return prisma.comment.findMany({ where: { taskId }, orderBy: { createdAt: "asc" } });
+  const comments = await prisma.comment.findMany({ where: { taskId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  return comments.map(serializeComment);
 }

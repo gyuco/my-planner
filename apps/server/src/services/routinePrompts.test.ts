@@ -19,9 +19,10 @@ describe("prompt delle routine", () => {
       // Nessun dato di un progetto specifico.
       expect(text).not.toMatch(/projectId [a-z0-9]{20,}/);
       expect(text).not.toContain("gyuco/mia");
-      // Solo funzioni che My Planner offre davvero: niente domande del triage,
-      // heartbeat, modalita' dei passi o colonna In progress gestita dall'AI.
-      for (const missing of ["ai_ask", "ai_heartbeat", "ai_question", "pipeline", "resume", "In progress"]) {
+      // Solo funzioni che My Planner offre davvero: niente heartbeat, modalita'
+      // dei passi o colonna In progress gestita dall'AI (le domande del triage,
+      // ai_ask, ci sono).
+      for (const missing of ["ai_heartbeat", "pipeline", "resume", "In progress"]) {
         expect(text).not.toContain(missing);
       }
     }
@@ -43,6 +44,27 @@ describe("prompt delle routine", () => {
     expect(p).toContain("Nessuna modifica al codice");
     expect(p).toContain("add_repo");
     expect(p).toContain("ai_fail");
+  });
+
+  it("triage: domande bloccanti con ai_ask (opzioni, consigliata, max 3 round), riavvio dopo le risposte, Decisioni", () => {
+    const p = ROUTINE_PROMPTS.triage;
+    expect(p).toContain("ai_ask");
+    expect(p).toContain("BLOCCANTE");
+    expect(p).toMatch(/da 1 a 5 domande/);
+    expect(p).toMatch(/da 2 a 4 risposte/);
+    expect(p).toContain("consequence");
+    expect(p).toContain("recommended");
+    expect(p).toContain("recommendationReason");
+    expect(p).toMatch(/Al massimo 3 round/);
+    expect(p).toMatch(/ai_ask chiude il passo/);
+    expect(p).toContain("Riavvio dopo le risposte");
+    expect(p).toContain("ai_question");
+    expect(p).toContain("ai_answer");
+    expect(p).toContain("Domande aperte");
+    expect(p).toContain("- Decisioni");
+    expect(p).toContain("Nessuna risposta: applicata la raccomandazione");
+    // Le domande non sono un fallimento: ai_fail solo dopo il terzo round.
+    expect(p).toMatch(/non per fare domande/);
   });
 
   it("coder: TDD, branch claude/<taskId> da origin/develop, niente ripiego, PR verso develop, chiusura con branch e prUrl", () => {
