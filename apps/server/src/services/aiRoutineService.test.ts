@@ -65,6 +65,30 @@ async function setup() {
 }
 
 describe("configurazione della routine", () => {
+  it("senza repository GitHub del progetto la routine non si puo' registrare", async () => {
+    const project = await createProject("Senza repo");
+    await expect(setRoutineConfig(project.id, { routineId: ROUTINE, token: TOKEN })).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      message: expect.stringContaining("repository GitHub"),
+    });
+    expect((await getRoutineConfig(project.id)).configured).toBe(false);
+
+    await updateProject(project.id, { repoUrl: "gyuco/senza-repo" });
+    expect((await setRoutineConfig(project.id, { routineId: ROUTINE, token: TOKEN })).configured).toBe(true);
+  });
+
+  it("con la routine configurata il repository non si puo' togliere; dopo averla rimossa si'", async () => {
+    const { project } = await setup();
+    await setRoutineConfig(project.id, { routineId: ROUTINE, token: TOKEN });
+    await expect(updateProject(project.id, { repoUrl: null })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(updateProject(project.id, { repoUrl: "  " })).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    // Cambiarlo con un altro repository resta possibile.
+    expect((await updateProject(project.id, { repoUrl: "gyuco/altro" })).repoUrl).toBe("https://github.com/gyuco/altro");
+
+    await clearRoutineConfig(project.id);
+    expect((await updateProject(project.id, { repoUrl: null })).repoUrl).toBeNull();
+  });
+
   it("salva id e token cifrato; il token non esce mai; prompt con progetto e repository", async () => {
     const { project, admin } = await setup();
     expect((await getRoutineConfig(project.id)).configured).toBe(false);
