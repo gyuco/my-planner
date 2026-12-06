@@ -19,15 +19,26 @@ describe("prompt delle routine", () => {
       // Nessun dato di un progetto specifico.
       expect(text).not.toMatch(/projectId [a-z0-9]{20,}/);
       expect(text).not.toContain("gyuco/mia");
+      // Solo funzioni che My Planner offre davvero: niente domande del triage,
+      // heartbeat, modalita' dei passi o colonna In progress gestita dall'AI.
+      for (const missing of ["ai_ask", "ai_heartbeat", "ai_question", "pipeline", "resume", "In progress"]) {
+        expect(text).not.toContain(missing);
+      }
     }
   });
 
-  it("triage: passo, analisi senza codice, domande con ai_ask, repo dal payload", () => {
+  it("descrive cosa succede al task quando il passo fallisce", () => {
+    for (const step of ["triage", "coder", "reviewer"] as const) {
+      expect(ROUTINE_PROMPTS[step]).toMatch(/resta in (Draft|TODO|Testing)[^.]*fermato/);
+    }
+  });
+
+  it("triage: passo, analisi senza codice, assunzioni, repo dal payload", () => {
     const p = ROUTINE_PROMPTS.triage;
     expect(p).toContain("agente di TRIAGE di My Planner");
     expect(p).toContain('"My Planner: triage."');
     expect(p).toContain('Se step non e\' "TRIAGE"');
-    expect(p).toContain("ai_ask");
+    expect(p).toContain("Assunzioni");
     expect(p).toContain("Criteri di accettazione");
     expect(p).toContain("Nessuna modifica al codice");
     expect(p).toContain("add_repo");
@@ -44,7 +55,7 @@ describe("prompt delle routine", () => {
     expect(p).not.toContain("branch di default");
     expect(p).toContain("base develop");
     expect(p).toMatch(/ai_complete_step con branch e prUrl/);
-    expect(p).toContain("ai_heartbeat");
+    expect(p).toContain("TDD");
     expect(p).toMatch(/push del branch/i);
     expect(p).toContain("add_repo");
   });
