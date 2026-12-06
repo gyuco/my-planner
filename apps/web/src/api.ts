@@ -4,10 +4,14 @@ import type {
   Project,
   ProjectToken,
   AiRoutineConfig,
+  AiRoutineStep,
   AiDispatchResult,
   AiRoutineSessionResult,
   PushDevice,
   TaskAiInput,
+  AiDispatchInput,
+  AiPreset,
+  ProjectRepo,
   UserMcpToken,
   Task,
   TaskPriority,
@@ -16,6 +20,7 @@ import type {
   TaskComplexity,
   TaskType,
   TaskDependency,
+  AiAnswer,
   Comment,
   Attachment,
   StorageSettings,
@@ -205,24 +210,43 @@ export function renameProject(projectId: string, name: string): Promise<Project>
   return apiFetch(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify({ name }) });
 }
 
-/** Routine Claude Code del progetto per l'avvio automatico dei passi AI (solo admin). */
-export function getAiRoutine(projectId: string): Promise<AiRoutineConfig> {
-  return apiFetch(`/projects/${projectId}/ai-routine`);
+/** Routine Claude Code globali, una per passo (solo admin): il token non viene mai restituito. */
+export function getAiRoutines(): Promise<AiRoutineConfig[]> {
+  return apiFetch(`/settings/ai-routines`);
 }
 
-export function saveAiRoutine(projectId: string, input: { routineId: string; token?: string | null }): Promise<AiRoutineConfig> {
-  return apiFetch(`/projects/${projectId}/ai-routine`, { method: "PUT", body: JSON.stringify(input) });
+export function saveAiRoutine(step: AiRoutineStep, input: { routineId: string; token?: string | null }): Promise<AiRoutineConfig> {
+  return apiFetch(`/settings/ai-routines/${step}`, { method: "PUT", body: JSON.stringify(input) });
 }
 
-export function removeAiRoutine(projectId: string): Promise<AiRoutineConfig> {
-  return apiFetch(`/projects/${projectId}/ai-routine`, { method: "DELETE" });
+export function removeAiRoutine(step: AiRoutineStep): Promise<AiRoutineConfig> {
+  return apiFetch(`/settings/ai-routines/${step}`, { method: "DELETE" });
 }
 
-export function runAiRoutine(projectId: string): Promise<AiDispatchResult> {
-  return apiFetch(`/projects/${projectId}/ai-routine/run`, { method: "POST" });
+/** Avvia subito la routine del passo in attesa del task (solo admin). */
+export function dispatchAiTask(taskId: string, input?: AiDispatchInput): Promise<AiDispatchResult> {
+  return apiFetch(`/tasks/${taskId}/ai/dispatch`, { method: "POST", ...(input ? { body: JSON.stringify(input) } : {}) });
 }
 
-/** Avvia una sessione interattiva di Claude Code con la routine del progetto (solo admin). */
+/**
+ * Risponde alle domande del triage in attesa (commento ai_answer): il triage
+ * riparte. `answers` vuoto = "Rilancia analisi" (valgono le consigliate).
+ */
+export function answerAiQuestions(taskId: string, answers: AiAnswer[]): Promise<{ comment: Comment; task: Task }> {
+  return apiFetch(`/tasks/${taskId}/ai/answer`, { method: "POST", body: JSON.stringify({ answers }) });
+}
+
+/** "Rilancia" un task AI bloccato: stesso passo, resume, nota facoltativa per questo avvio (solo admin). */
+export function retryAiTask(taskId: string, note: string | null): Promise<AiDispatchResult> {
+  return apiFetch(`/tasks/${taskId}/ai/retry`, { method: "POST", body: JSON.stringify({ note }) });
+}
+
+/** "Prendo io": sblocca il task AI, toglie il passo bloccato e lo assegna all'utente (solo admin). */
+export function takeOverAiTask(taskId: string): Promise<Task> {
+  return apiFetch(`/tasks/${taskId}/ai/take-over`, { method: "POST" });
+}
+
+/** Avvia una sessione interattiva di Claude Code con la routine globale Sessione interattiva (solo admin). */
 export function startClaudeSession(
   projectId: string,
   input: { message: string; taskId?: string },
@@ -233,6 +257,16 @@ export function startClaudeSession(
 /** Gruppo del progetto nella sidebar (null o "" per toglierlo). */
 export function setProjectGroup(projectId: string, groupName: string | null): Promise<Project> {
   return apiFetch(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify({ groupName }) });
+}
+
+/** Tutti i repository del progetto (uno principale, o nessuno): repoUrl diventa il principale. */
+export function setProjectRepos(projectId: string, repos: ProjectRepo[]): Promise<Project> {
+  return apiFetch(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify({ repos }) });
+}
+
+/** Preset AI predefinito del progetto (null = Completo fino a Done). */
+export function setProjectAiPreset(projectId: string, aiPreset: AiPreset | null): Promise<Project> {
+  return apiFetch(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify({ aiPreset }) });
 }
 
 /** Repository GitHub del progetto (null o "" per toglierlo). */

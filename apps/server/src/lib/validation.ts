@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { AI_NOTE_MAX_LENGTH, AI_NOTIFY_MODES, AI_STEPS, TASK_EVENT_TYPES } from "@my-planner/core";
+import {
+  AI_NOTE_MAX_LENGTH,
+  AI_NOTIFY_MODES,
+  AI_PRESETS,
+  AI_STEP_MODES,
+  AI_STEPS,
+  PROJECT_REPOS_MAX,
+  TASK_EVENT_TYPES,
+} from "@my-planner/core";
 
 /**
  * Schemi zod condivisi tra le route REST, allineati agli enum e ai formati
@@ -153,23 +161,55 @@ export const commentInputSchema = z.object({
   body: z.string().min(1),
 });
 
+/** Risposte alle domande del triage (POST /tasks/:taskId/ai/answer); [] = rilancia l'analisi. */
+export const aiAnswerInputSchema = z.object({
+  answers: z.array(
+    z.object({
+      questionId: z.string().min(1),
+      optionId: z.string().min(1).nullable(),
+      freeText: z.string().optional(),
+    }),
+  ),
+});
+
 /** "Devolver a En curso": il motivo diventa un commento (stessa regola). */
 export const sendBackTaskInputSchema = z.object({
   message: z.string().min(1),
 });
 
-/** Gestione AI del task (solo admin): con enabled true serve almeno un passo. */
+/**
+ * Gestione AI del task (solo admin): con enabled true i passi scelti (steps o
+ * pipeline non off) non possono essere vuoti. Senza steps ne' pipeline vale la
+ * configurazione salvata o il preset predefinito del progetto.
+ */
 export const taskAiInputSchema = z
   .object({
     enabled: z.boolean(),
+    pipeline: z
+      .object({ triage: z.enum(AI_STEP_MODES), coder: z.enum(AI_STEP_MODES), reviewer: z.enum(AI_STEP_MODES) })
+      .optional(),
     steps: z.array(z.enum(AI_STEPS)).max(AI_STEPS.length).optional(),
     notify: z.enum(AI_NOTIFY_MODES).optional(),
     note: z.string().max(AI_NOTE_MAX_LENGTH).nullable().optional(),
   })
-  .refine((v) => !v.enabled || (v.steps?.length ?? 0) > 0, {
+  .refine((v) => !v.enabled || v.steps === undefined || v.pipeline !== undefined || v.steps.length > 0, {
     message: "Scegli almeno un passo AI (triage, coder, reviewer)",
     path: ["steps"],
+  })
+  .refine((v) => !v.enabled || !v.pipeline || AI_STEPS.some((s) => v.pipeline![s] !== "off"), {
+    message: "Scegli almeno un passo AI (triage, coder, reviewer)",
+    path: ["pipeline"],
   });
+
+/** POST /tasks/:taskId/ai/dispatch (solo admin): force omesso = true ("Avvia ora"). */
+export const aiDispatchInputSchema = z.object({
+  force: z.boolean().optional(),
+});
+
+/** "Rilancia" di un task AI bloccato (solo admin): nota facoltativa per questo solo avvio. */
+export const aiRetryInputSchema = z.object({
+  note: z.string().max(AI_NOTE_MAX_LENGTH).nullable().optional(),
+});
 
 /** Registrazione di un dispositivo per le notifiche push (PushSubscription del browser). */
 export const pushSubscriptionInputSchema = z.object({
@@ -182,13 +222,13 @@ export const pushSubscriptionInputSchema = z.object({
   label: z.string().max(100).nullable().optional(),
 });
 
-/** Routine Claude Code del progetto per l'avvio automatico dei passi AI (solo admin). */
+/** Routine Claude Code globale di un passo (solo admin): id `trig_...` o Fire URL completo. */
 export const aiRoutineInputSchema = z.object({
-  routineId: z.string().min(1).max(100),
+  routineId: z.string().min(1).max(300),
   token: z.string().max(500).nullable().optional(),
 });
 
-/** Sessione interattiva di Claude Code avviata con la routine del progetto (solo admin). */
+/** Sessione interattiva di Claude Code avviata con la routine globale interactive (solo admin). */
 export const aiRoutineSessionInputSchema = z.object({
   message: z.string().trim().min(1).max(4000),
   taskId: z.string().min(1).optional(),
@@ -239,8 +279,21 @@ export const projectUpdateInputSchema = z
     name: z.string().min(1).max(200).optional(),
     repoUrl: z.string().max(300).nullable().optional(),
     groupName: z.string().max(60).nullable().optional(),
+    /** Tutti i repository (esattamente uno primary, o nessuno): prevale su repoUrl. */
+    repos: z
+      .array(z.object({ repo: z.string().min(1).max(300), primary: z.boolean() }))
+      .max(PROJECT_REPOS_MAX)
+      .optional(),
+    aiPreset: z.enum(AI_PRESETS).nullable().optional(),
   })
-  .refine((v) => v.name !== undefined || v.repoUrl !== undefined || v.groupName !== undefined, {
+  .refine(
+    (v) =>
+      v.name !== undefined ||
+      v.repoUrl !== undefined ||
+      v.groupName !== undefined ||
+      v.repos !== undefined ||
+      v.aiPreset !== undefined,
+    {
     message: "Nessun campo da aggiornare",
   });
 

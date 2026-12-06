@@ -9,7 +9,7 @@ interface TaskAiModalProps {
   taskId: string;
   /** Titolo mostrato subito, prima che arrivi il task completo. */
   taskTitle?: string;
-  /** Progetto con routine configurata: abilita "Apri sessione Claude su questa task". */
+  /** Progetto del task: abilita "Apri sessione Claude su questa task" (routine globale). */
   claudeSessionProjectId?: string | null;
   onClose: () => void;
   onSaved: (task: Task) => void;

@@ -1,9 +1,28 @@
 import {
+  AI_BLOCK_CAUSES,
   AI_NOTE_MAX_LENGTH,
   AI_NOTIFY_MODES,
+  AI_SESSIONS_LIMIT,
   AI_STEPS,
+  AI_DEFAULT_PRESET,
+  AI_PIPELINE_OFF,
+  AI_PRESET_PIPELINES,
   ApiErrorException,
+  aiBranchName,
+  aiPipelineFromSteps,
+  aiPipelineSteps,
+  COMMENT_KINDS,
+  type Comment,
+  type CommentAuthorRole,
+  type CommentKind,
   normalizeAiSteps,
+  parseAiPipeline,
+  type AiPipeline,
+  type AiPreset,
+  type ProjectRepo,
+  type AiBlock,
+  type AiBlockCause,
+  type AiStep,
   type TaskAi,
   type TaskAiInput,
   emptySubtaskStatusCounts,
@@ -18,13 +37,14 @@ import {
   toSessionUrl,
 } from "@my-planner/core";
 import { prisma } from "../lib/prisma.js";
-import { serializeProject } from "./projectSerializer.js";
+import { parseAiPreset, parseProjectRepos, serializeProject } from "./projectSerializer.js";
 import { getAttachmentStorage } from "../lib/attachmentStorage/provider.js";
 import { parseEventData, SYSTEM_ACTOR, type Actor } from "./notificationService.js";
 import { emitEvent } from "./activityService.js";
 import { listCustomStatusKeys, resolveStatus } from "./statusService.js";
 import { publishBoardChange } from "../lib/realtime.js";
 import { getAiFeatures, scheduleTaskIndex, scheduleTaskRemoval, semanticSearch } from "./semanticService.js";
+import { expireStaleAiRuns } from "./aiService.js";
 
 /**
  * Service layer condiviso tra route REST e tool MCP.
@@ -65,7 +85,9 @@ const TASK_INCLUDE = {
   assignee: { select: { firstName: true, lastName: true, email: true, avatarUpdatedAt: true } },
   owner: USER_NAME_SELECT,
   aiWatcher: USER_NAME_SELECT,
-} as const;
+  // Storico degli avvii delle routine (ai.sessions), piu' recenti prima.
+  aiSessions: { orderBy: [{ firedAt: "desc" as const }, { id: "desc" as const }], take: AI_SESSIONS_LIMIT },
+};
 
 /** Filtri per persona comuni a lista e board (es. "assegnati a me"). */
 interface PeopleFilters {
@@ -83,8 +105,43 @@ export function userDisplayName(user: { firstName: string; lastName: string; ema
   return [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email;
 }
 
+/** Blocco del task (`ai.blocked`): passo, causa, motivo, data e sessione del passo bloccato. */
+function serializeAiBlock(task: any): AiBlock | null {
+  if (!task.aiFailedAt) return null;
+  const step = (AI_STEPS as readonly string[]).includes(task.aiFailStep) ? (task.aiFailStep as AiStep) : null;
+  const cause = (AI_BLOCK_CAUSES as readonly string[]).includes(task.aiFailCause) ? (task.aiFailCause as AiBlockCause) : "ai_fail";
+  const session = step ? (task.aiSessions ?? []).find((s: any) => s.step === step) : null;
+  return {
+    step,
+    cause,
+    reason: task.aiFailReason ?? "",
+    at: new Date(task.aiFailedAt).toISOString(),
+    sessionUrl: toSessionUrl(session?.sessionUrl ?? null),
+  };
+}
+
+/**
+ * Modalita' dei passi salvate (aiPipeline), allineate ad aiSteps: un passo
+ * fuori da aiSteps e' off; se il JSON manca o non e' valido, i passi di
+ * aiSteps valgono auto.
+ */
+export function taskAiPipeline(task: { aiSteps?: string | null; aiPipeline?: string | null }): AiPipeline {
+  const steps = normalizeAiSteps(String(task.aiSteps ?? "").split(","));
+  const saved = parseAiPipeline(task.aiPipeline);
+  return aiPipelineFromSteps(steps, saved ?? AI_PIPELINE_OFF);
+}
+
+/** La PR del task e' del coder AI: branch claude/<taskId> registrato dal coder e coder non off. */
+export function prFromAiCoder(
+  task: { id: string; aiBranch?: string | null; aiPrUrl?: string | null },
+  pipeline: AiPipeline,
+): boolean {
+  return Boolean(task.aiPrUrl && task.aiBranch === aiBranchName(task.id) && pipeline.coder !== "off");
+}
+
 /** Campi AI grezzi del DB -> oggetto `ai` dell'API (vedi TaskAi in core). */
 function serializeAi(task: any): TaskAi {
+  const pipeline = taskAiPipeline(task);
   return {
     enabled: Boolean(task.aiEnabled),
     steps: normalizeAiSteps(String(task.aiSteps ?? "").split(",")),
@@ -98,9 +155,26 @@ function serializeAi(task: any): TaskAi {
         : null,
     rejectCount: task.aiRejectCount ?? 0,
     failure: task.aiFailedAt ? { at: new Date(task.aiFailedAt).toISOString(), reason: task.aiFailReason ?? "" } : null,
-    dispatch: task.aiDispatchedAt
-      ? { step: task.aiDispatchedStep, at: new Date(task.aiDispatchedAt).toISOString(), sessionUrl: toSessionUrl(task.aiSessionUrl) }
+    blocked: serializeAiBlock(task),
+    branch: task.aiBranch ?? null,
+    prUrl: task.aiPrUrl ?? null,
+    sessions: (task.aiSessions ?? []).map((s: any) => ({
+      step: s.step,
+      sessionUrl: toSessionUrl(s.sessionUrl),
+      firedAt: new Date(s.firedAt).toISOString(),
+      outcome: s.outcome ?? null,
+      closedAt: s.closedAt ? new Date(s.closedAt).toISOString() : null,
+    })),
+    pipeline,
+    prFromAiCoder: prFromAiCoder(task, pipeline),
+    waiting: task.aiWaitingCommentId
+      ? {
+          commentId: task.aiWaitingCommentId,
+          round: task.aiWaitingRound ?? 1,
+          askedAt: new Date(task.aiAskedAt ?? task.updatedAt ?? Date.now()).toISOString(),
+        }
       : null,
+    askRounds: task.aiAskRounds ?? 0,
   };
 }
 
@@ -109,11 +183,15 @@ function serializeTask(task: any): any {
     tags, assignee, owner,
     aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiNote,
     aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason,
-    aiDispatchedStep, aiDispatchedAt, aiSessionUrl,
+    aiFailStep, aiFailCause, aiRunRevokedAt,
+    aiBranch, aiPrUrl, aiSessions, aiPipeline,
+    aiWaitingCommentId, aiWaitingRound, aiAskedAt, aiAskRounds,
     ...rest
   } = task;
+  void [aiWaitingCommentId, aiWaitingRound, aiAskedAt, aiAskRounds];
+  void [aiFailStep, aiFailCause, aiRunRevokedAt, aiPipeline];
   void [aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason];
-  void [aiDispatchedStep, aiDispatchedAt, aiSessionUrl, aiNote];
+  void [aiBranch, aiPrUrl, aiSessions, aiNote];
   const out: any = { ...rest, tags: tagsToArray(tags ?? "") };
   out.ai = serializeAi(task);
   out.assigneeId = task.assigneeId ?? null;
@@ -236,27 +314,67 @@ export function normalizeRepoUrl(value: string | null | undefined): string | nul
   return `https://github.com/${m[1]}/${m[2]}`;
 }
 
+/**
+ * Repository del progetto validati: ogni repo normalizzato in owner/name,
+ * nessun doppione, esattamente un primary (o nessun repo).
+ */
+function normalizeProjectRepos(input: ProjectRepo[]): ProjectRepo[] {
+  const repos = input.map((r) => ({
+    repo: normalizeRepoUrl(r.repo)?.replace(/^https:\/\/github\.com\//, "") ?? "",
+    primary: r.primary === true,
+  }));
+  if (repos.some((r) => !r.repo)) {
+    throw new ApiErrorException("VALIDATION_ERROR", "Repository non valido: usa https://github.com/owner/repo oppure owner/repo");
+  }
+  const names = repos.map((r) => r.repo.toLowerCase());
+  if (new Set(names).size !== names.length) throw new ApiErrorException("VALIDATION_ERROR", "Repository ripetuto");
+  if (repos.length > 0 && repos.filter((r) => r.primary).length !== 1) {
+    throw new ApiErrorException("VALIDATION_ERROR", "Scegli un solo repository principale (primary)");
+  }
+  return repos;
+}
+
+/**
+ * Aggiorna il progetto. `repos` (tutti i repository) prevale su `repoUrl`;
+ * repoUrl resta sempre il primary. Il solo `repoUrl` (API precedente)
+ * sostituisce il primary e tiene gli altri; null toglie tutti i repository.
+ */
 export async function updateProject(
   projectId: string,
-  input: { name?: string; repoUrl?: string | null; groupName?: string | null },
+  input: {
+    name?: string;
+    repoUrl?: string | null;
+    groupName?: string | null;
+    repos?: ProjectRepo[];
+    aiPreset?: AiPreset | null;
+  },
 ) {
   const project = await getProjectOrThrow(projectId);
-  const data: { name?: string; repoUrl?: string | null; groupName?: string | null } = {};
+  const data: { name?: string; repoUrl?: string | null; groupName?: string | null; repos?: string; aiPreset?: string | null } = {};
   if (input.name !== undefined) {
     if (input.name.trim().length === 0 || input.name.length > 200) {
       throw new ApiErrorException("VALIDATION_ERROR", "Il nome del progetto deve avere tra 1 e 200 caratteri");
     }
     data.name = input.name;
   }
-  if (input.repoUrl !== undefined) {
+  if (input.repos !== undefined) {
+    const repos = normalizeProjectRepos(input.repos);
+    const primary = repos.find((r) => r.primary);
+    data.repos = JSON.stringify(repos);
+    data.repoUrl = primary ? `https://github.com/${primary.repo}` : null;
+  } else if (input.repoUrl !== undefined) {
     data.repoUrl = normalizeRepoUrl(input.repoUrl);
-    // La routine AI ha bisogno del repository: non si toglie finche' e' configurata.
-    if (!data.repoUrl && project.aiRoutineId) {
-      throw new ApiErrorException(
-        "VALIDATION_ERROR",
-        "Il progetto ha una routine AI configurata: rimuovi prima la routine, poi il repository",
-      );
+    const primary = data.repoUrl?.replace(/^https:\/\/github\.com\//, "") ?? null;
+    const others = parseProjectRepos(project.repos, project.repoUrl).filter(
+      (r) => !r.primary && r.repo.toLowerCase() !== primary?.toLowerCase(),
+    );
+    data.repos = JSON.stringify(primary ? [{ repo: primary, primary: true }, ...others] : []);
+  }
+  if (input.aiPreset !== undefined) {
+    if (input.aiPreset !== null && !parseAiPreset(input.aiPreset)) {
+      throw new ApiErrorException("VALIDATION_ERROR", "Preset AI non valido");
     }
+    data.aiPreset = input.aiPreset;
   }
   if (input.groupName !== undefined) {
     // Spazi multipli compattati: "Prodotto  X" e "Prodotto X" sono lo stesso gruppo.
@@ -475,6 +593,7 @@ export async function listTasks(
 }
 
 export async function getTask(taskId: string) {
+  await expireStaleAiRuns({ taskId });
   const task = await prisma.task.findUnique({ where: { id: taskId }, include: TASK_INCLUDE });
   if (!task) throw new ApiErrorException("NOT_FOUND", "Task non trovato");
 
@@ -628,7 +747,21 @@ export async function setTaskAi(taskId: string, input: TaskAiInput, watcherId: s
   const existing = await prisma.task.findUnique({ where: { id: taskId }, include: TASK_INCLUDE });
   if (!existing) throw new ApiErrorException("NOT_FOUND", "Task non trovato");
 
-  const steps = input.steps !== undefined ? normalizeAiSteps(input.steps) : serializeAi(existing).steps;
+  // Modalita' dei passi: pipeline, altrimenti steps (API precedente),
+  // altrimenti quelle salvate; un task mai configurato che si attiva eredita
+  // il preset predefinito del progetto.
+  const saved = taskAiPipeline(existing);
+  let pipeline: AiPipeline =
+    input.pipeline !== undefined
+      ? { ...input.pipeline }
+      : input.steps !== undefined
+        ? aiPipelineFromSteps(normalizeAiSteps(input.steps), saved)
+        : saved;
+  if (input.enabled && input.pipeline === undefined && input.steps === undefined && aiPipelineSteps(pipeline).length === 0) {
+    const project = await prisma.project.findUnique({ where: { id: existing.projectId }, select: { aiPreset: true } });
+    pipeline = AI_PRESET_PIPELINES[parseAiPreset(project?.aiPreset) ?? AI_DEFAULT_PRESET];
+  }
+  const steps = aiPipelineSteps(pipeline);
   if (input.enabled && steps.length === 0) {
     throw new ApiErrorException("VALIDATION_ERROR", "Scegli almeno un passo AI (triage, coder, reviewer)");
   }
@@ -638,10 +771,14 @@ export async function setTaskAi(taskId: string, input: TaskAiInput, watcherId: s
   const data: any = {
     aiEnabled: input.enabled,
     aiSteps: steps.join(","),
+    aiPipeline: JSON.stringify(pipeline),
     aiFailedAt: null,
     aiFailReason: null,
+    aiFailStep: null,
+    aiFailCause: null,
     aiRunStep: null,
     aiRunStartedAt: null,
+    aiRunRevokedAt: null,
     aiRejectCount: 0,
   };
   if (input.notify !== undefined) data.aiNotify = input.notify;
@@ -692,6 +829,7 @@ export async function deleteTask(taskId: string, actor: Actor = SYSTEM_ACTOR) {
   await prisma.$transaction([
     prisma.comment.deleteMany({ where: { taskId } }),
     prisma.attachment.deleteMany({ where: { taskId } }),
+    prisma.aiSession.deleteMany({ where: { taskId } }),
     prisma.taskDependency.deleteMany({ where: { OR: [{ taskId }, { blockedByTaskId: taskId }] } }),
     prisma.task.deleteMany({ where: { id: taskId } }),
   ]);
@@ -748,11 +886,35 @@ export async function moveTask(
   }
 
   const data: any = { status, position: targetPosition };
-  // Un utente che sposta il task (gestione AI) libera il passo in corso e
-  // riprende un percorso fermato: il passo in attesa diventa quello della
-  // nuova colonna. Gli spostamenti degli agenti passano dai tool ai_*.
-  if (actor.type === "user" && existing.status !== status && (existing.aiRunStep || existing.aiFailedAt)) {
-    Object.assign(data, { aiRunStep: null, aiRunStartedAt: null, aiFailedAt: null, aiFailReason: null });
+  // Un utente che sposta il task (gestione AI) revoca il passo in corso (la
+  // prossima chiamata dell'agente riceve CONFLICT) e sblocca un task
+  // bloccato: il passo in attesa diventa quello della nuova colonna. Verso
+  // TODO azzera anche i rimandi del reviewer. Gli spostamenti degli agenti
+  // passano dai tool ai_*.
+  const humanMove = actor.type === "user" && existing.status !== status;
+  if (humanMove && (existing.aiRunStep || existing.aiFailedAt)) {
+    Object.assign(data, {
+      aiRunStep: null,
+      aiRunStartedAt: null,
+      aiFailedAt: null,
+      aiFailReason: null,
+      aiFailStep: null,
+      aiFailCause: null,
+      ...(existing.aiRunStep ? { aiRunRevokedAt: new Date() } : {}),
+    });
+  }
+  if (humanMove && status === "todo" && existing.aiRejectCount > 0) data.aiRejectCount = 0;
+  if (humanMove) {
+    // Le sessioni avviate per la vecchia colonna (prese in carico o no) sono revocate.
+    await prisma.aiSession.updateMany({
+      where: { taskId, outcome: null },
+      data: { outcome: "cancelled", closedAt: new Date() },
+    });
+  }
+  // Spostato a mano mentre aspetta le risposte al triage: l'attesa si azzera
+  // e il triage non riprende (le domande restano senza risposta).
+  if (actor.type !== "mcp" && existing.status !== status && existing.aiWaitingCommentId) {
+    Object.assign(data, { aiWaitingCommentId: null, aiWaitingRound: null, aiAskedAt: null });
   }
   const updated = await prisma.task.update({
     where: { id: taskId },
@@ -888,11 +1050,13 @@ async function buildBoard(where: any, include: any, customKeys: string[], filter
 
 export async function getBoard(projectId: string, filters: BoardFilters = {}) {
   await getProjectOrThrow(projectId);
+  await expireStaleAiRuns({ projectId });
   const customKeys = await listCustomStatusKeys([projectId]);
   return buildBoard(await boardWhere({ projectId }, filters, [projectId]), TASK_INCLUDE, customKeys, filters);
 }
 
 export async function getAggregatedBoard(projectIds: string[] | undefined, filters: BoardFilters = {}) {
+  await expireStaleAiRuns(projectIds ? { projectIds } : {});
   const customKeys = await listCustomStatusKeys(projectIds);
   const where = await boardWhere(
     { project: projectIds ? { id: { in: projectIds } } : { archived: false } },
@@ -1123,12 +1287,60 @@ export async function listBlockers(taskId: string) {
 // Commenti
 // ---------------------------------------------------------------------------
 
-export async function addComment(taskId: string, body: string, actor: Actor = SYSTEM_ACTOR) {
+/** Ruolo dell'autore di un commento nel progetto: agente MCP, sistema, admin o membro. */
+async function commentAuthorRole(actor: Actor): Promise<CommentAuthorRole> {
+  if (actor.type === "mcp") return "agent";
+  if (actor.type === "system") return "system";
+  const user = await prisma.user.findUnique({ where: { id: actor.id }, select: { role: true } });
+  return user?.role === "admin" ? "admin" : "member";
+}
+
+/** Commento del DB -> API: `structured` come oggetto JSON (null se assente o illeggibile). */
+export function serializeComment(comment: any): Comment {
+  let structured: unknown = null;
+  if (comment.structured) {
+    try {
+      structured = JSON.parse(comment.structured);
+    } catch {
+      structured = null;
+    }
+  }
+  return {
+    id: comment.id,
+    taskId: comment.taskId,
+    body: comment.body,
+    createdAt: new Date(comment.createdAt).toISOString(),
+    kind: (COMMENT_KINDS as readonly string[]).includes(comment.kind) ? comment.kind : "comment",
+    structured,
+    authorRole: comment.authorRole ?? null,
+  };
+}
+
+/**
+ * Aggiunge un commento. `kind` e `structured` per i commenti del flusso AI
+ * (domande del triage, risposte, esiti dei passi); il ruolo dell'autore si
+ * ricava dall'attore.
+ */
+export async function addComment(
+  taskId: string,
+  body: string,
+  actor: Actor = SYSTEM_ACTOR,
+  options: { kind?: CommentKind; structured?: unknown } = {},
+) {
   const task = await getTaskOrThrow(taskId);
   if (!body || body.trim().length === 0) {
     throw new ApiErrorException("VALIDATION_ERROR", "body del commento non può essere vuoto");
   }
-  const comment = await prisma.comment.create({ data: { taskId, body } });
+  const comment = await prisma.comment.create({
+    data: {
+      taskId,
+      body,
+      kind: options.kind ?? "comment",
+      structured: options.structured === undefined ? null : JSON.stringify(options.structured),
+      authorId: actor.type === "user" ? actor.id : null,
+      authorRole: await commentAuthorRole(actor),
+    },
+  });
 
   await emitEvent({
     projectId: task.projectId,
@@ -1139,10 +1351,11 @@ export async function addComment(taskId: string, body: string, actor: Actor = SY
     data: { title: task.title, excerpt: body.slice(0, 200) },
   });
 
-  return comment;
+  return serializeComment(comment);
 }
 
 export async function listComments(taskId: string) {
   await getTaskOrThrow(taskId);
-  return prisma.comment.findMany({ where: { taskId }, orderBy: { createdAt: "asc" } });
+  const comments = await prisma.comment.findMany({ where: { taskId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+  return comments.map(serializeComment);
 }

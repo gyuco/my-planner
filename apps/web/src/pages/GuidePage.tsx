@@ -24,7 +24,7 @@ export function GuidePage() {
   const { t, locale } = useI18n();
   const [copied, setCopied] = useState(false);
   const location = useLocation();
-  // Link diretti a una sezione (es. /guide#guide-routine dalle impostazioni del progetto).
+  // Link diretti a una sezione (es. /guide#guide-use dalla scheda del task).
   useEffect(() => {
     if (!location.hash) return;
     document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: "start" });

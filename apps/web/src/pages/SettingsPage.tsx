@@ -6,6 +6,7 @@ import { GeminiSettingsPanel } from "../components/GeminiSettingsPanel";
 import { WorkersAiSection } from "../components/WorkersAiSection";
 import { EmailSettingsPanel } from "../components/EmailSettingsPanel";
 import { StorageSettingsPanel } from "../components/StorageSettingsPanel";
+import { AiRoutinesPanel } from "../components/AiRoutinesPanel";
 
 interface SettingsPageProps {
   tab: SettingsTab;
@@ -21,7 +22,7 @@ interface SettingsPageProps {
 /**
  * Impostazioni globali (solo admin) in un'unica pagina a tab, raggiungibile
  * da /settings/:tab: utenti, Gemini (assistente vocale e pre-triage), email,
- * storage allegati. Il tab sta nell'URL, cosi' si puo' linkare direttamente.
+ * storage allegati, routine AI di Claude Code. Il tab sta nell'URL, cosi' si puo' linkare direttamente.
  */
 export function SettingsPage({
   tab,
@@ -37,6 +38,7 @@ export function SettingsPage({
     gemini: t.settings.tabGemini,
     email: t.settings.tabEmail,
     storage: t.settings.tabStorage,
+    "ai-routines": t.settings.tabAiRoutines,
   };
 
   return (
@@ -71,6 +73,7 @@ export function SettingsPage({
           )}
           {tab === "email" && <EmailSettingsPanel />}
           {tab === "storage" && <StorageSettingsPanel />}
+          {tab === "ai-routines" && <AiRoutinesPanel />}
         </div>
       </div>
     </>

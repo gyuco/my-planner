@@ -74,14 +74,13 @@ model Project {
   // Gruppo (solo visuale): nella sidebar i progetti con lo stesso nome di
   // gruppo stanno in un contenitore apribile/richiudibile. null = nessun gruppo.
   groupName String?
-  // Avvio automatico dei passi AI (routine di Claude Code con trigger API):
-  // id della routine (trig_...) e token del trigger, cifrato con secretBox.
-  // Il token in chiaro non esce mai dal server.
-  aiRoutineId             String?
-  aiRoutineTokenEncrypted String?
-  aiRoutineLastFiredAt    DateTime?
-  aiRoutineLastError      String?
-  aiRoutineLastSessionUrl String?
+  // Tutti i repository del progetto (JSON [{ repo: "owner/name", primary }]),
+  // esattamente uno primary, sempre uguale a repoUrl. Gli agenti lavorano sul
+  // primary e leggono soltanto gli altri.
+  repos     String   @default("[]")
+  // Preset AI predefinito (full | full_approval | triage_only | coder_only |
+  // reviewer_only | triage_review), ereditato dai task. null = full.
+  aiPreset  String?
   createdAt DateTime @default(now())
 
   tasks    Task[]
@@ -167,6 +166,9 @@ model Task {
   // ha attivato la gestione AI). SetNull: cancellare l'utente non tocca il task.
   aiEnabled   Boolean @default(false)
   aiSteps     String  @default("")
+  // Modalita' dei passi (JSON { triage, coder, reviewer }: "auto" | "manual"
+  // | "off"). aiSteps resta allineato: i passi non off.
+  aiPipeline  String  @default("{\"triage\":\"off\",\"coder\":\"off\",\"reviewer\":\"off\"}")
   aiNotify    String  @default("end")
   aiWatcherId String?
   aiWatcher   User?   @relation("TaskAiWatcher", fields: [aiWatcherId], references: [id], onDelete: SetNull)
@@ -175,18 +177,35 @@ model Task {
   aiNote      String?
   // Esecuzione (tool MCP ai_*): passo preso in carico da un agente (blocco
   // che scade dopo AI_RUN_TTL_MS), rimandi del reviewer nel giro corrente,
-  // fallimento (il task si ferma finche' un admin non riprende o un utente
-  // lo sposta).
+  // blocco (il task si ferma finche' un admin non lo sblocca o un utente lo
+  // sposta). Un passo non rinnovato con ai_heartbeat entro AI_RUN_TTL_MS
+  // diventa un blocco lock_expired.
   aiRunStep      String?
   aiRunStartedAt DateTime?
   aiRejectCount  Int       @default(0)
   aiFailedAt     DateTime?
   aiFailReason   String?
-  // Ultimo avvio automatico (routine) per il passo in attesa: evita di
-  // avviare piu' sessioni per lo stesso passo.
-  aiDispatchedStep String?
-  aiDispatchedAt   DateTime?
-  aiSessionUrl     String?
+  // Blocco del task (aiFailedAt valorizzato): passo bloccato e causa
+  // ("ai_fail" | "lock_expired" | "max_rejects" | "no_repo"). Il task resta
+  // nella colonna in cui si trova finche' un umano non lo sblocca (Rilancia,
+  // Prendo io o spostamento).
+  aiFailStep     String?
+  aiFailCause    String?
+  // Passo revocato da uno spostamento umano mentre era in corso: la prossima
+  // chiamata dell'agente (ai_complete_step / ai_reject / ai_fail) riceve
+  // CONFLICT. Azzerato dal successivo ai_start_step o dal salvataggio della
+  // gestione AI.
+  aiRunRevokedAt DateTime?
+  // Lavoro del coder AI: branch (sempre claude/<taskId>) e pull request,
+  // registrati con ai_complete_step / ai_fail e passati alle routine.
+  aiBranch String?
+  aiPrUrl  String?
+  // Domande del triage (ai_ask): commento ai_question in attesa di risposta
+  // (null = nessuna attesa), suo round e data; round gia' fatti (max 3).
+  aiWaitingCommentId String?
+  aiWaitingRound     Int?
+  aiAskedAt          DateTime?
+  aiAskRounds        Int       @default(0)
 
   // Sotto-task: un solo livello di annidamento (una subtask non puo' a sua
   // volta avere subtasks, vedi validazione in taskService.ts). Nessun
@@ -203,6 +222,7 @@ model Task {
   attachments  Attachment[]
   blockedBy    TaskDependency[] @relation("BlockedTask")
   blocking     TaskDependency[] @relation("BlockerTask")
+  aiSessions   AiSession[]
 
   @@index([assigneeId])
   @@index([ownerId])
@@ -210,6 +230,36 @@ model Task {
   @@index([projectId, status, position])
   @@index([parentId])
   @@index([status, updatedAt])
+}
+
+// Routine di Claude Code globali, una per passo (triage | coder | reviewer |
+// interactive): id della routine (trig_...) e token del trigger API, cifrato
+// con secretBox. Il token in chiaro non esce mai dal server.
+model AiRoutine {
+  step           String    @id
+  routineId      String
+  tokenEncrypted String
+  lastFiredAt    DateTime?
+  lastError      String?
+  lastSessionUrl String?
+  updatedAt      DateTime  @updatedAt
+}
+
+// Storico degli avvii delle routine su un task: una riga per avvio (passo,
+// link alla sessione), chiusa da ai_complete_step / ai_reject / ai_fail con
+// l'esito. Le sessioni interattive nascono gia' chiuse (outcome interactive).
+model AiSession {
+  id         String    @id @default(cuid())
+  taskId     String
+  task       Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  projectId  String
+  step       String // triage | coder | reviewer | interactive
+  sessionUrl String?
+  firedAt    DateTime  @default(now())
+  outcome    String? // completed | rejected | failed | interactive (null = aperta)
+  closedAt   DateTime?
+
+  @@index([taskId])
 }
 
 model TaskDependency {
@@ -229,6 +279,13 @@ model Comment {
   task      Task     @relation(fields: [taskId], references: [id])
   body      String
   createdAt DateTime @default(now())
+  // Tipo: comment | ai_question | ai_answer | ai_complete | ai_reject | ai_fail.
+  // structured: JSON (domande di ai_ask, risposte). authorRole: admin |
+  // member | agent | system (null per i commenti precedenti).
+  kind       String  @default("comment")
+  structured String?
+  authorId   String?
+  authorRole String?
 }
 
 // Singleton (id sempre "singleton"): configurazione globale del backend di

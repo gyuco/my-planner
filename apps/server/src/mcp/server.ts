@@ -19,8 +19,9 @@ import {
   createSubtasks,
 } from "../services/taskService.js";
 import { createAttachment, listAttachments, getAttachmentOrThrow, getAttachmentUrl } from "../services/attachmentService.js";
-import { completeAiStep, failAiStep, listAiQueue, rejectAiStep, startAiStep } from "../services/aiService.js";
+import { askAiQuestions, completeAiStep, failAiStep, heartbeatAiStep, listAiQueue, rejectAiStep, startAiStep } from "../services/aiService.js";
 import { aiWorkerInstructions } from "../services/aiInstructions.js";
+import { parseProjectRepos } from "../services/projectSerializer.js";
 import { AI_STEPS } from "@my-planner/core";
 import {
   assertProjectAccess,
@@ -160,6 +161,8 @@ export function createGlobalMcpServer(userId: string) {
               id: p.id,
               name: p.name,
               repoUrl: p.repoUrl ?? null,
+              repos: p.repos,
+              aiPreset: p.aiPreset,
               groupName: p.groupName ?? null,
               archived: p.archived,
               createdAt: p.createdAt.toISOString(),
@@ -249,7 +252,9 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
       "subtaskCount/openSubtaskCount/subtaskStatusCounts e l'array subtasks (id/title/status di ciascuna); un task senza sotto-task ha " +
       "subtaskCount 0. parentId e' valorizzato solo se il task e' esso stesso una sotto-task di un altro. " +
       "Se l'URL pubblico dell'app e' configurato, la risposta include `url`: link diretto al task nella UI. " +
-      "Per i task gestiti da AI, ai.note e' la nota dell'admin per l'agente (null se assente).",
+      "Per i task gestiti da AI, ai.note e' la nota dell'admin per l'agente (null se assente), ai.branch e ai.prUrl il " +
+      "branch e la pull request del coder (null se assenti), ai.sessions lo storico degli avvii delle routine " +
+      "(step, sessionUrl, firedAt, outcome, closedAt; piu' recenti prima, max 50).",
     { taskId: z.string() },
     async ({ taskId }) =>
       withErrors(async () => {
@@ -472,18 +477,21 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
   // --- Gestione AI (passi triage / coder / reviewer) ----------------------
 
   const AI_WORKFLOW =
-    "Flusso dei task gestiti da AI: list_ai_tasks per la coda -> ai_start_step per prendere il task (blocco 60 min) -> " +
-    "lavoro (triage: analizza e arricchisci il task con update_task; coder: implementa nel repository del progetto su un branch " +
-    "dedicato e apri una PR; reviewer: rivedi la PR) -> ai_complete_step con il riepilogo (il server sposta il task: " +
-    "triage Draft->TODO, coder TODO->Testing, reviewer Testing->Done), oppure ai_reject (solo reviewer: torna in TODO) " +
-    "o ai_fail se non riesci a completare. Non spostare i task AI con move_task. " +
+    "Flusso dei task gestiti da AI: list_ai_tasks per la coda -> ai_start_step per prendere il task (blocco 60 min, " +
+    "rinnovabile con ai_heartbeat almeno ogni 20 minuti; il coder sposta il task da TODO a In progress) -> " +
+    "lavoro (triage: analizza e arricchisci il task con update_task; coder: implementa nel repository del progetto sul branch " +
+    "claude/<taskId> creato da origin/develop e apri una PR verso develop; reviewer: rivedi la PR in ai.branch / ai.prUrl) -> " +
+    "ai_complete_step con il riepilogo (il coder passa anche branch e prUrl; il server sposta il task: " +
+    "triage Draft->TODO, coder In progress->Testing, reviewer Testing->Done), oppure ai_reject (solo reviewer: torna in TODO, " +
+    "al terzo rimando resta in Testing bloccato) o ai_fail se non riesci a completare (il task resta bloccato dov'e'). " +
+    "Non spostare i task AI con move_task. " +
     "Se il task ha una nota dell'admin (note nella coda, ai.note nel task) leggila prima di iniziare e seguila in tutti i passi.";
 
   server.tool(
     "list_ai_tasks",
     `Coda dei task gestiti da AI con un passo in attesa (${ref.replace(/^del /, "nel ")}${scope.kind === "global" ? ", o in tutti i progetti accessibili se projectId e' omesso" : ""}), ` +
-      "dal piu' urgente. Ogni voce ha step (triage | coder | reviewer), repoUrl del progetto, rejectCount e note " +
-      "(nota dell'admin per l'agente, null se assente). " +
+      "dal piu' urgente. Ogni voce ha step (triage | coder | reviewer), repoUrl del progetto, rejectCount, note " +
+      "(nota dell'admin per l'agente, null se assente), branch e prUrl (lavoro del coder, null se assenti). " +
       "Esclude task gia' in lavorazione, fermati o (per coder) bloccati da dipendenze aperte. " + AI_WORKFLOW,
     {
       ...(scope.kind === "global" ? { projectId: z.string().optional() } : {}),
@@ -495,10 +503,15 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
 
   server.tool(
     "ai_start_step",
-    "Prende in carico il passo AI in attesa di taskId (blocco di 60 minuti: altri agenti non lo vedono in coda). " +
-      "step facoltativo: se indicato deve coincidere con il passo in attesa. Restituisce il task completo " +
-      "(ai.note = nota dell'admin per l'agente, se presente). " + AI_WORKFLOW,
-    { taskId: z.string(), step: z.enum(AI_STEPS).optional() },
+    "Prende in carico il passo AI in attesa di taskId (blocco di 60 minuti, rinnovabile con ai_heartbeat: altri agenti " +
+      "non lo vedono in coda). Per il coder il server sposta il task da TODO a In progress, dove resta fino alla " +
+      "chiusura del passo (non torna mai in TODO). step facoltativo (anche in maiuscolo, come nel payload della " +
+      "routine): se indicato deve coincidere con il passo in attesa. CONFLICT se il task e' bloccato o gia' in " +
+      "lavorazione. Restituisce il task completo (ai.note = nota dell'admin per l'agente, se presente). " + AI_WORKFLOW,
+    {
+      taskId: z.string(),
+      step: z.preprocess((v) => (typeof v === "string" ? v.toLowerCase() : v), z.enum(AI_STEPS)).optional(),
+    },
     async ({ taskId, step }) =>
       withErrors(async () => {
         await assertTaskInProject(taskId);
@@ -507,21 +520,39 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
   );
 
   server.tool(
-    "ai_complete_step",
-    "Chiude con successo il passo AI di taskId: summary (markdown) diventa un commento e il server sposta il task alla " +
-      "colonna successiva (triage -> TODO, coder -> Testing, reviewer -> Done). Per il coder includi branch e link alla PR.",
-    { taskId: z.string(), summary: z.string().min(1) },
-    async ({ taskId, summary }) =>
+    "ai_heartbeat",
+    "Rinnova per altri 60 minuti il blocco del passo AI in corso su taskId (preso con ai_start_step). Chiamalo almeno " +
+      "ogni 20 minuti e prima dei comandi lunghi: un blocco non rinnovato scade e il task diventa bloccato " +
+      "(lock_expired). Risponde CONFLICT se non hai piu' il blocco (scaduto, revocato da uno spostamento umano, task " +
+      "bloccato): in quel caso fai push del lavoro e termina. Restituisce il task (ai.running).",
+    { taskId: z.string() },
+    async ({ taskId }) =>
       withErrors(async () => {
         await assertTaskInProject(taskId);
-        return completeAiStep(taskId, summary, MCP_ACTOR);
+        return heartbeatAiStep(taskId, MCP_ACTOR);
+      })
+  );
+
+  server.tool(
+    "ai_complete_step",
+    "Chiude con successo il passo AI di taskId: summary (markdown) diventa un commento e il server sposta il task alla " +
+      "colonna successiva (triage -> TODO, coder In progress -> Testing, reviewer -> Done). CONFLICT se il blocco e' " +
+      "scaduto, se il passo e' stato revocato da uno spostamento umano o se il task e' bloccato. Per il coder branch e prUrl sono " +
+      "OBBLIGATORI: branch esattamente \"claude/<taskId>\", prUrl della pull request verso develop " +
+      "(https://github.com/<owner>/<repo>/pull/<numero>); vengono salvati nel task (ai.branch, ai.prUrl). " +
+      "Negli altri passi branch e prUrl sono ignorati.",
+    { taskId: z.string(), summary: z.string().min(1), branch: z.string().optional(), prUrl: z.string().optional() },
+    async ({ taskId, summary, branch, prUrl }) =>
+      withErrors(async () => {
+        await assertTaskInProject(taskId);
+        return completeAiStep(taskId, summary, MCP_ACTOR, { branch, prUrl });
       })
   );
 
   server.tool(
     "ai_reject",
     "Solo per il passo reviewer: rimanda taskId in TODO con il motivo (commento) cosi' il coder lo riprende. " +
-      "Dopo 3 rimandi il percorso AI si ferma e l'admin viene avvisato.",
+      "Al terzo rimando il task resta in Testing, bloccato (max_rejects), e l'admin viene avvisato.",
     { taskId: z.string(), reason: z.string().min(1) },
     async ({ taskId, reason }) =>
       withErrors(async () => {
@@ -532,13 +563,49 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
 
   server.tool(
     "ai_fail",
-    "Il passo AI di taskId non si puo' completare (informazioni mancanti, errore, task fuori portata): il task resta " +
-      "dov'e', il percorso AI si ferma e l'admin viene avvisato con il motivo.",
-    { taskId: z.string(), reason: z.string().min(1) },
-    async ({ taskId, reason }) =>
+    "Il passo AI di taskId non si puo' completare (informazioni mancanti, errore, task fuori portata): il task non si " +
+      "sposta, resta bloccato nella colonna in cui si trova (Draft, In progress o Testing) finche' un umano non lo " +
+      "sblocca (Rilancia, Prendo io o spostamento), e l'admin viene avvisato con il motivo. Il coder fa prima push del branch. branch (\"claude/<taskId>\") e prUrl " +
+      "facoltativi: il coder li passa per registrare il lavoro incompleto gia' pubblicato (salvati solo se validi).",
+    { taskId: z.string(), reason: z.string().min(1), branch: z.string().optional(), prUrl: z.string().optional() },
+    async ({ taskId, reason, branch, prUrl }) =>
       withErrors(async () => {
         await assertTaskInProject(taskId);
-        return failAiStep(taskId, reason, MCP_ACTOR);
+        return failAiStep(taskId, reason, MCP_ACTOR, { branch, prUrl });
+      })
+  );
+
+  // Domande del triage: lo schema descrive la forma, i limiti li verifica il
+  // service (VALIDATION_ERROR nell'envelope, come gli altri tool).
+  server.tool(
+    "ai_ask",
+    "Solo per il passo triage preso in carico con ai_start_step: fa da 1 a 5 domande BLOCCANTI all'umano e chiude il " +
+      "passo (dopo la chiamata termina, senza ai_complete_step). summary: 1-3 frasi su cosa hai capito. Ogni domanda: " +
+      "id unico (q1, q2...), text (max 300), context (max 600), options da 2 a 4 ({id A-D, label max 200, consequence " +
+      "max 300}), recommended (id dell'opzione consigliata), recommendationReason (max 300), allowFreeText (default true). " +
+      "Il task resta in Draft in attesa di risposta (commento ai_question) e il triage riparte da solo quando l'umano " +
+      "risponde (commenti ai_answer o commenti liberi). Al massimo 3 round: al quarto risponde MAX_ROUNDS e va chiuso con " +
+      "ai_fail. Errori: CONFLICT se il passo non e' preso in carico o c'e' gia' una domanda in attesa, VALIDATION_ERROR " +
+      "per input non valido o passo diverso dal triage. Restituisce { ok, commentId, round }.",
+    {
+      taskId: z.string(),
+      summary: z.string(),
+      questions: z.array(
+        z.object({
+          id: z.string(),
+          text: z.string(),
+          context: z.string(),
+          options: z.array(z.object({ id: z.string(), label: z.string(), consequence: z.string() })),
+          recommended: z.string(),
+          recommendationReason: z.string(),
+          allowFreeText: z.boolean().optional(),
+        }),
+      ),
+    },
+    async ({ taskId, summary, questions }) =>
+      withErrors(async () => {
+        await assertTaskInProject(taskId);
+        return askAiQuestions(taskId, { summary, questions }, MCP_ACTOR);
       })
   );
 
@@ -559,7 +626,9 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
       const step = (AI_STEPS as readonly string[]).includes(args.step ?? "") ? (args.step as (typeof AI_STEPS)[number]) : undefined;
       const projectId = await scope.promptProject(args.projectId);
       const project = projectId
-        ? await prisma.project.findUnique({ where: { id: projectId }, select: { id: true, name: true, repoUrl: true } })
+        ? await prisma.project
+            .findUnique({ where: { id: projectId }, select: { id: true, name: true, repoUrl: true, repos: true } })
+            .then((p) => (p ? { ...p, repos: parseProjectRepos(p.repos, p.repoUrl) } : null))
         : null;
       const text = [
         "Lavora la coda AI di My Planner seguendo queste istruzioni.",

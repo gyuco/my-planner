@@ -31,7 +31,9 @@ export async function cleanDatabase() {
   await prisma.taskDependency.deleteMany();
   await prisma.comment.deleteMany();
   await prisma.attachment.deleteMany();
+  await prisma.aiSession.deleteMany();
   await prisma.task.deleteMany();
+  await prisma.aiRoutine.deleteMany();
   await prisma.projectToken.deleteMany();
   await prisma.userMcpToken.deleteMany();
   await prisma.pushSubscription.deleteMany();

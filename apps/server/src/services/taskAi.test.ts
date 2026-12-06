@@ -27,7 +27,14 @@ describe("gestione AI del task", () => {
       running: null,
       rejectCount: 0,
       failure: null,
-      dispatch: null,
+      blocked: null,
+      branch: null,
+      prUrl: null,
+      sessions: [],
+      pipeline: { triage: "off", coder: "off", reviewer: "off" },
+      prFromAiCoder: false,
+      waiting: null,
+      askRounds: 0,
     });
   });
 

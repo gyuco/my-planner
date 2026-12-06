@@ -1,18 +1,12 @@
 import type { FastifyInstance } from "fastify";
-import {
-  clearRoutineConfig,
-  dispatchProject,
-  getRoutineConfig,
-  setRoutineConfig,
-  startInteractiveSession,
-} from "../services/aiRoutineService.js";
+import { startInteractiveSession } from "../services/aiRoutineService.js";
 import { apiError } from "@my-planner/core";
 import { randomBytes } from "node:crypto";
 import { prisma } from "../lib/prisma.js";
 import { hashToken } from "../mcp/auth.js";
 import { createProject, renameProject, updateProject, archiveProject, unarchiveProject } from "../services/taskService.js";
 import { assertAdmin, assertProjectAccess, listProjectsForUser } from "../services/userService.js";
-import { aiRoutineInputSchema, aiRoutineSessionInputSchema, projectNameInputSchema, projectUpdateInputSchema, projectStatusInputSchema, projectTokenInputSchema } from "../lib/validation.js";
+import { aiRoutineSessionInputSchema, projectNameInputSchema, projectUpdateInputSchema, projectStatusInputSchema, projectTokenInputSchema } from "../lib/validation.js";
 import {
   createProjectStatus,
   deleteProjectStatus,
@@ -136,32 +130,8 @@ export async function projectRoutes(app: FastifyInstance) {
     return { id: updated.id, revokedAt: updated.revokedAt };
   });
 
-  // Routine Claude Code per l'avvio automatico dei passi AI (solo admin).
-  app.get("/projects/:projectId/ai-routine", { onRequest: [app.authenticate] }, async (req) => {
-    const { projectId } = req.params as { projectId: string };
-    assertAdmin((req as any).authUser);
-    return getRoutineConfig(projectId);
-  });
-
-  app.put("/projects/:projectId/ai-routine", { onRequest: [app.authenticate] }, async (req) => {
-    const { projectId } = req.params as { projectId: string };
-    assertAdmin((req as any).authUser);
-    return setRoutineConfig(projectId, aiRoutineInputSchema.parse(req.body ?? {}));
-  });
-
-  app.delete("/projects/:projectId/ai-routine", { onRequest: [app.authenticate] }, async (req) => {
-    const { projectId } = req.params as { projectId: string };
-    assertAdmin((req as any).authUser);
-    return clearRoutineConfig(projectId);
-  });
-
-  app.post("/projects/:projectId/ai-routine/run", { onRequest: [app.authenticate] }, async (req) => {
-    const { projectId } = req.params as { projectId: string };
-    assertAdmin((req as any).authUser);
-    return dispatchProject(projectId, { force: true });
-  });
-
-  // Sessione interattiva di Claude Code (la conversazione prosegue su claude.ai).
+  // Sessione interattiva di Claude Code con la routine globale interactive
+  // (la conversazione prosegue su claude.ai). Solo admin.
   app.post("/projects/:projectId/ai-routine/session", { onRequest: [app.authenticate] }, async (req) => {
     const { projectId } = req.params as { projectId: string };
     assertAdmin((req as any).authUser);

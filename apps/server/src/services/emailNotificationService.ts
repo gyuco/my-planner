@@ -93,6 +93,9 @@ export function renderTaskEventEmail(
     case "ai.failed":
       summary = `Gestione AI fermata su "${title}"`;
       break;
+    case "ai.asked":
+      summary = `Il triage di "${title}" ha domande per te`;
+      break;
     default:
       summary = `${ctx.actorName} ha aggiornato "${title}"`;
   }

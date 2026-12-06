@@ -1,40 +1,44 @@
 import { test, expect } from "@playwright/test";
 import { API_BASE, createProjectViaApi, getJwt, loginViaUi, selectProjectInSidebar } from "./helpers";
 
-test.describe("T19 - toolbar della board: Aggiorna e Avvia coda AI", () => {
-  test("Aggiorna c'e' sempre; Avvia coda AI compare solo con la routine configurata", async ({ page }) => {
+test.describe("T19 - toolbar della board: Aggiorna", () => {
+  test("Aggiorna c'e' sempre; niente Avvia coda AI e niente routine nelle impostazioni del progetto", async ({ page }) => {
     const project = await createProjectViaApi(`T19 Toolbar ${Date.now()}`);
-    // La routine si registra solo su un progetto con repository GitHub.
+    const headers = { "Content-Type": "application/json", Authorization: `Bearer ${await getJwt()}` };
     const res = await fetch(`${API_BASE}/projects/${project.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${await getJwt()}` },
+      headers,
       body: JSON.stringify({ repoUrl: "gyuco/demo" }),
     });
     expect(res.ok).toBe(true);
-    await loginViaUi(page);
-    await selectProjectInSidebar(page, project.name);
+    // Le routine sono globali (Impostazioni > Routine AI): anche con una routine
+    // configurata la board non ha piu' il pulsante "Avvia coda AI".
+    const saved = await fetch(`${API_BASE}/settings/ai-routines/coder`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ routineId: "trig_e2eToolbar12345", token: "sk-ant-oat01-e2e-fake-token-000000" }),
+    });
+    expect(saved.ok).toBe(true);
 
-    const toolbar = page.locator(".board-toolbar");
-    await expect(toolbar.getByRole("button", { name: "Refresh" })).toBeVisible();
-    await expect(toolbar.getByRole("button", { name: "Start AI queue" })).toHaveCount(0);
-    // Il refresh non e' piu' nella riga del progetto in sidebar.
-    await expect(page.locator(".sidebar-project-refresh")).toHaveCount(0);
+    try {
+      await loginViaUi(page);
+      await selectProjectInSidebar(page, project.name);
 
-    await toolbar.getByRole("button", { name: "Refresh" }).click();
-    await expect(toolbar.getByRole("button", { name: "Refresh" })).toBeEnabled();
+      const toolbar = page.locator(".board-toolbar");
+      await expect(toolbar.getByRole("button", { name: "Refresh" })).toBeVisible();
+      await expect(toolbar.getByRole("button", { name: "Start AI queue" })).toHaveCount(0);
+      // Il refresh non e' piu' nella riga del progetto in sidebar.
+      await expect(page.locator(".sidebar-project-refresh")).toHaveCount(0);
 
-    await page.getByRole("button", { name: `Project settings ${project.name}` }).click();
-    const modal = page.locator(".settings-modal");
-    await modal.getByLabel("Routine ID").fill("trig_e2eToolbar12345");
-    await modal.getByLabel("API trigger token").fill("sk-ant-oat01-e2e-fake-token-000000");
-    await modal.getByRole("button", { name: "Save routine" }).click();
-    await expect(modal.getByRole("button", { name: "Start the queue now" })).toHaveCount(0);
-    await modal.getByRole("button", { name: "Close" }).last().click();
+      await toolbar.getByRole("button", { name: "Refresh" }).click();
+      await expect(toolbar.getByRole("button", { name: "Refresh" })).toBeEnabled();
 
-    const runButton = toolbar.getByRole("button", { name: "Start AI queue" });
-    await expect(runButton).toBeVisible();
-    // Nessun task AI in attesa: la routine non viene chiamata.
-    await runButton.click();
-    await expect(page.getByText(/Nessun task AI in attesa/)).toBeVisible();
+      await page.getByRole("button", { name: `Project settings ${project.name}` }).click();
+      const modal = page.locator(".settings-modal");
+      await expect(modal.getByLabel(/Routine ID/)).toHaveCount(0);
+      await modal.getByRole("button", { name: "Close" }).last().click();
+    } finally {
+      await fetch(`${API_BASE}/settings/ai-routines/coder`, { method: "DELETE", headers });
+    }
   });
 });
