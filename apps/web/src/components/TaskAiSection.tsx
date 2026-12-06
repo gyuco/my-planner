@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import {
+  AI_ASK_MAX_ROUNDS,
   AI_MAX_REJECTS,
   AI_NOTE_MAX_LENGTH,
   AI_NOTIFY_MODES,
@@ -11,7 +12,7 @@ import {
   normalizeAiSteps,
 } from "@my-planner/core";
 import type { AiNotifyMode, AiStep, Task, TaskAi } from "@my-planner/core";
-import { ApiRequestError, dispatchAiTask, getTask, setTaskAi } from "../api";
+import { ApiRequestError, answerAiQuestions, dispatchAiTask, getTask, setTaskAi } from "../api";
 import { useI18n } from "../i18n";
 import { useToast } from "../lib/toast";
 import { Link } from "react-router-dom";
@@ -96,6 +97,50 @@ function AiWorkInfo({ ai }: { ai: TaskAi }) {
 }
 
 /**
+ * Task in attesa delle risposte alle domande del triage: messaggio e
+ * pulsante "Rilancia analisi" (stessa ripresa di una risposta vuota: valgono
+ * le consigliate). Per tutti quelli che vedono il task (membri e admin).
+ */
+function AiWaitingInfo({ task, onSaved }: { task: Task; onSaved: (task: Task) => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [relaunching, setRelaunching] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const waiting = task.ai?.enabled ? task.ai.waiting : null;
+  if (!waiting) return null;
+
+  async function handleRelaunch() {
+    setRelaunching(true);
+    setError(null);
+    try {
+      const res = await answerAiQuestions(task.id, []);
+      toast.success(t.taskAi.relaunched);
+      onSaved(res.task);
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : t.taskAi.relaunchError);
+    } finally {
+      setRelaunching(false);
+    }
+  }
+
+  return (
+    <div className="ai-waiting" role="status">
+      <p className="ai-waiting-text">
+        {t.taskAi.waiting.replace("{round}", String(waiting.round)).replace("{max}", String(AI_ASK_MAX_ROUNDS))}
+      </p>
+      <button type="button" onClick={handleRelaunch} disabled={relaunching} aria-busy={relaunching} title={t.taskAi.relaunchTitle}>
+        {t.taskAi.relaunch}
+      </button>
+      {error && (
+        <p className="login-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
  * Gestione AI del task nel drawer. L'admin la attiva, sceglie i passi
  * (triage da Draft a TODO, coder da TODO a Testing, reviewer da Testing a
  * Done) e quando essere avvisato. Gli altri utenti vedono solo lo stato,
@@ -161,6 +206,7 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
         </p>
         {!failure && !runningText && <p className="ai-pending">{pendingText}</p>}
         {runState}
+        <AiWaitingInfo task={task} onSaved={onSaved} />
         <AiSessionLink ai={ai} />
         <AiWorkInfo ai={ai} />
         {ai.note && (
@@ -331,6 +377,7 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
         </p>
       )}
       {ai?.enabled && runState}
+      <AiWaitingInfo task={task} onSaved={onSaved} />
       {ai?.enabled && <AiSessionLink ai={ai} />}
       {ai && <AiWorkInfo ai={ai} />}
       {ai?.enabled && !failure && (

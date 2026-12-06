@@ -17,6 +17,7 @@ import type {
   TaskComplexity,
   TaskType,
   TaskDependency,
+  AiAnswer,
   Comment,
   Attachment,
   StorageSettings,
@@ -222,6 +223,14 @@ export function removeAiRoutine(step: AiRoutineStep): Promise<AiRoutineConfig> {
 /** Avvia subito la routine del passo in attesa del task (solo admin). */
 export function dispatchAiTask(taskId: string): Promise<AiDispatchResult> {
   return apiFetch(`/tasks/${taskId}/ai/dispatch`, { method: "POST" });
+}
+
+/**
+ * Risponde alle domande del triage in attesa (commento ai_answer): il triage
+ * riparte. `answers` vuoto = "Rilancia analisi" (valgono le consigliate).
+ */
+export function answerAiQuestions(taskId: string, answers: AiAnswer[]): Promise<{ comment: Comment; task: Task }> {
+  return apiFetch(`/tasks/${taskId}/ai/answer`, { method: "POST", body: JSON.stringify({ answers }) });
 }
 
 /** Avvia una sessione interattiva di Claude Code con la routine globale Sessione interattiva (solo admin). */

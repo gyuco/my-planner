@@ -6,7 +6,7 @@ import { LanguageProvider } from "../i18n";
 import { LOCALE_STORAGE_KEY } from "../i18n/config";
 import { ToastProvider } from "../lib/toast";
 
-const api = vi.hoisted(() => ({ dispatchAiTask: vi.fn(), getTask: vi.fn() }));
+const api = vi.hoisted(() => ({ dispatchAiTask: vi.fn(), getTask: vi.fn(), answerAiQuestions: vi.fn() }));
 vi.mock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../api")>()), ...api }));
 
 import { TaskAiSection } from "./TaskAiSection";
@@ -114,5 +114,38 @@ describe("TaskAiSection: branch, PR, storico sessioni, Avvia ora", () => {
     renderSection(task(), true);
     fireEvent.click(screen.getByRole("button", { name: "Avvia ora" }));
     expect(await screen.findByText(/Routine Reviewer non configurata/)).toBeTruthy();
+  });
+});
+
+describe("TaskAiSection: task in attesa delle risposte al triage", () => {
+  beforeEach(() => localStorage.setItem(LOCALE_STORAGE_KEY, "it"));
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  const waitingTask = () =>
+    ({
+      ...task({ waiting: { commentId: "c1", round: 2, askedAt: "2026-12-06T10:00:00.000Z" }, askRounds: 2 }),
+      status: "draft",
+    }) as Task;
+
+  for (const isAdmin of [true, false]) {
+    it(`mostra l'attesa e Rilancia analisi (risposta vuota) e ricarica il task (${isAdmin ? "admin" : "manager"})`, async () => {
+      const reloaded = task({ waiting: null });
+      api.answerAiQuestions.mockResolvedValue({ comment: { id: "c2" }, task: reloaded });
+      const onSaved = vi.fn();
+      renderSection(waitingTask(), isAdmin, onSaved);
+      expect(screen.getByText(/round 2 di 3/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Rilancia analisi" }));
+      await waitFor(() => expect(api.answerAiQuestions).toHaveBeenCalledWith("t1", []));
+      await waitFor(() => expect(onSaved).toHaveBeenCalledWith(reloaded));
+    });
+  }
+
+  it("senza attesa niente Rilancia analisi", () => {
+    renderSection(task(), true);
+    expect(screen.queryByRole("button", { name: "Rilancia analisi" })).toBeNull();
   });
 });

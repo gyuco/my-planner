@@ -356,6 +356,11 @@ function AiBadge({ task }: { task: Task }) {
     label = t.taskAi.failedBadge;
     tone = " badge-ai-failed";
     title = t.taskAi.failed.replace("{reason}", failure.reason);
+  } else if (task.ai?.enabled && task.ai.waiting) {
+    // Domande del triage in attesa di risposta (ai_ask).
+    label = t.taskAi.waitingBadge;
+    tone = " badge-ai-waiting";
+    title = label;
   } else if (running) {
     label = t.taskAi.runningBadge.replace("{step}", t.taskAi.step[running]);
     tone = " badge-ai-running";

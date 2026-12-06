@@ -5131,3 +5131,63 @@ body.dnd-dragging * {
 @media (prefers-reduced-motion: reduce) {
   .voice-note-dot { animation: none; }
 }
+
+/* Domande del triage (ai_ask): badge di attesa, modulo delle risposte */
+.badge-ai-waiting {
+  color: var(--info);
+  background: var(--info-bg);
+  border-color: var(--info);
+}
+.ai-waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: var(--r-md);
+  background: var(--info-bg);
+}
+.ai-waiting-text { margin: 0; font-size: 0.82rem; color: var(--info); font-weight: 600; }
+.ai-question-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--info);
+  border-radius: var(--r-md);
+  background: var(--info-bg);
+  min-width: 0;
+}
+.ai-question-title, .ai-question-summary { margin: 0; }
+.ai-question {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--accent-100);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  min-width: 0;
+}
+.ai-question legend { font-weight: 600; padding: 0 0.25rem; overflow-wrap: anywhere; }
+.ai-question-context { margin: 0; }
+.ai-question-option {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.45rem;
+  cursor: pointer;
+}
+.ai-question-option input[type="radio"] { margin-top: 0.2rem; flex: none; }
+.ai-question-option-text { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; overflow-wrap: anywhere; }
+.ai-question-recommended {
+  margin-left: 0.4rem;
+  color: var(--surface);
+  background: var(--accent-500);
+  border-color: var(--accent-500);
+}
+.ai-question-reason { font-size: 0.8rem; font-style: italic; }
+.ai-question-other { display: flex; flex-direction: column; gap: 0.3rem; }
+.ai-question-other-input { width: 100%; box-sizing: border-box; }
+.ai-question-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }

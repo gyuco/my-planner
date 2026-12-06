@@ -36,6 +36,7 @@ import { previewKind } from "../lib/attachmentPreview";
 import { TaskTypePicker } from "./TaskTypePicker";
 import { AssigneeSelect } from "./AssigneeSelect";
 import { TaskAiSection } from "./TaskAiSection";
+import { AiQuestionForm, questionSetOf } from "./AiQuestionForm";
 import { AiSessionLink } from "./AiSessionLink";
 import { TaskAiModal } from "./TaskAiModal";
 
@@ -447,6 +448,13 @@ export function TaskDrawer({
     }
   }
 
+  /** Risposta alle domande del triage (modulo o "Rilancia analisi"): nuovo commento ai_answer e task non piu' in attesa. */
+  function handleAiAnswered(updated: Task) {
+    setTask((prev) => (prev ? { ...prev, ai: updated.ai } : prev));
+    listComments(taskId).then(setComments).catch(() => undefined);
+    onChanged();
+  }
+
   /** Pre-triage: l'esito arriva come commento (il task non viene modificato). */
   async function handlePretriage() {
     if (pretriageRunning) return;
@@ -605,7 +613,7 @@ export function TaskDrawer({
                 </button>
               </section>
             ) : (
-              <TaskAiSection task={task} isAdmin={false} onSaved={() => undefined} />
+              <TaskAiSection task={task} isAdmin={false} onSaved={handleAiAnswered} />
             )}
 
             <section className="drawer-section">
@@ -903,12 +911,16 @@ export function TaskDrawer({
               <h3>{t.taskDrawer.comments}</h3>
               <ul className="drawer-list drawer-comments" onClick={handleCommentsClick}>
                 {comments.map((c) => (
-                  <li key={c.id}>
+                  <li key={c.id} className={c.kind === "ai_question" ? "comment-ai-question" : undefined}>
                     <div className="comment-date">{formatDateTime(c.createdAt)}</div>
-                    <div
-                      className="comment-body"
-                      dangerouslySetInnerHTML={{ __html: renderMarkdown(c.body) }}
-                    />
+                    {c.kind === "ai_question" && task.ai?.enabled && task.ai.waiting?.commentId === c.id && questionSetOf(c) ? (
+                      <AiQuestionForm taskId={taskId} comment={c} onAnswered={(res) => handleAiAnswered(res.task)} />
+                    ) : (
+                      <div
+                        className="comment-body"
+                        dangerouslySetInnerHTML={{ __html: renderMarkdown(c.body) }}
+                      />
+                    )}
                   </li>
                 ))}
                 {comments.length === 0 && <li className="drawer-empty">{t.taskDrawer.noComments}</li>}
@@ -999,6 +1011,8 @@ export function TaskDrawer({
             onClose={() => setAiModalOpen(false)}
             onSaved={(updated) => {
               setTask((prev) => (prev ? { ...prev, ai: updated.ai } : prev));
+              // "Rilancia analisi" aggiunge un commento ai_answer.
+              listComments(taskId).then(setComments).catch(() => undefined);
               onChanged();
             }}
           />
