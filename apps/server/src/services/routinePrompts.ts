@@ -20,7 +20,8 @@ import type { AiRoutineStep } from "@my-planner/core";
 
 const PAYLOAD_FIELDS =
   "projectId, projectName, taskId, step,\n" +
-  "  attempt, resume, note, branch, prUrl e repos (ogni repo: repo, url, baseBranch, primary)";
+  "  attempt, resume, note, branch, prUrl, prFromAiCoder, pipeline e repos (ogni repo: repo, url,\n" +
+  "  baseBranch, primary)";
 
 const REPOS_RULE = (access: string) =>
   [
@@ -75,9 +76,14 @@ ${START_STEP("TRIAGE", "il task e' gia' in lavorazione, bloccato, in attesa di r
      leggi l'ultimo round di domande e le risposte scritte dopo: commenti ai_answer
      (structured.answers: questionId, optionId, freeText) e commenti liberi di membri o admin del
      progetto (per esempio "1B, 2A" o "tutte ok").
-${RESUME_RULE}
-${REPOS_RULE("accesso in lettura")}
-4. Leggi il CLAUDE.md e il README del repo primary prima di analizzare: le regole del progetto
+   - Rilancio dopo un blocco: il task era bloccato e un umano l'ha rilanciato (Rilancia). Leggi il
+     motivo del blocco (ultimo commento ai_fail) e la note, e riparti da li'.
+4. I repository del payload (repos) sono associati alla routine e gia' clonati nella sessione:
+   lavora nella cartella del repo primary; gli altri si leggono soltanto. Se un repo non e'
+   presente, aggiungilo con add_repo (accesso in lettura), clonalo come indicato dal tool e chiama
+   register_repo_root. Se non riesci ad accedere a un repo che ti serve, chiudi con ai_fail
+   spiegando quale repo manca.
+5. Leggi il CLAUDE.md e il README del repo primary prima di analizzare: le regole del progetto
    stanno li', non in questo prompt.
 
 Analisi
@@ -135,10 +141,10 @@ Riscrivi la descrizione con update_task, in markdown, con queste sezioni:
 - Rischi
 - Fuori scope
 Imposta type (bug | feature | analysis), priority, complexity (Fibonacci 1-21) e tags coerenti.
-Il payload contiene anche pipeline (modalita' dei passi: "auto" | "manual" | "off"). Se
-pipeline.coder e' "off" il codice lo scrivera' un umano, e se pipeline.reviewer e' "off" anche la
-review: la descrizione deve comunque essere completa e autosufficiente (file, criteri di
-accettazione, Decisioni e Assunzioni), senza rimandi al coder AI.
+pipeline contiene le modalita' dei passi ("auto" | "manual" | "off"). Se pipeline.coder e' "off"
+il codice lo scrivera' un umano, e se pipeline.reviewer e' "off" anche la review: la descrizione
+deve comunque essere completa e autosufficiente (file, criteri di accettazione, Decisioni e
+Assunzioni), senza rimandi al coder AI.
 Se il task e' troppo grande, proponi la scomposizione in sotto-task nel riepilogo (non crearle).
 Chiudi con ai_complete_step: riepilogo breve di cosa hai capito e deciso, e quante domande hai
 fatto. Il server porta il task in TODO.
