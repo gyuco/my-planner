@@ -1,6 +1,6 @@
-import { aiPendingStep, aiRunningStep, isBaseStatus, suggestParentStatus, type Task, type TaskPriority, type TaskStatusKey } from "@my-planner/core";
+import { aiPendingStep, aiRunningStep, claudeSessionHref, isBaseStatus, suggestParentStatus, type Task, type TaskPriority, type TaskStatusKey } from "@my-planner/core";
 import { useI18n } from "../i18n";
-import { AlertIcon, CheckIcon, ListChecksIcon, LockIcon, MoreIcon, SparkleIcon, SubtaskIcon, UndoIcon } from "./Icons";
+import { AlertIcon, CheckIcon, LinkIcon, ListChecksIcon, LockIcon, MoreIcon, SparkleIcon, SubtaskIcon, UndoIcon } from "./Icons";
 import { UserAvatarContent } from "../lib/avatar";
 import { baseStatusLabels } from "../lib/statuses";
 
@@ -117,6 +117,8 @@ export function TaskCard({
   const suggestedStatus = statusCounts ? suggestParentStatus(statusCounts) : null;
   // Un parent in uno stato personalizzato (es. bloqueante) e' una scelta
   // esplicita: nessun suggerimento di allineamento.
+  // Link alla sessione Claude solo mentre un passo AI e' in corso (e solo verso https://claude.ai/code/...).
+  const runningSessionHref = aiRunningStep(task) ? claudeSessionHref(task.ai?.dispatch?.sessionUrl) : null;
   const statusMismatch = suggestedStatus !== null && isBaseStatus(task.status) && suggestedStatus !== task.status;
 
   return (
@@ -295,6 +297,22 @@ export function TaskCard({
           >
             <SparkleIcon />
           </button>
+        )}
+        {runningSessionHref && (
+          <a
+            className="task-card-session"
+            href={runningSessionHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t.taskAi.openSessionTitle}
+            aria-label={t.taskAi.openSession}
+            // Il link non deve avviare il drag ne' aprire il drawer.
+            onPointerDown={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <LinkIcon aria-hidden="true" />
+          </a>
         )}
         {blocked && (
           <span className="task-card-blocked" title={t.taskCard.blockedTitle}>

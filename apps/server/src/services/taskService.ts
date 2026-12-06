@@ -15,6 +15,7 @@ import {
   type TaskFieldChange,
   type TaskStatusKey,
   type TaskType,
+  toSessionUrl,
 } from "@my-planner/core";
 import { prisma } from "../lib/prisma.js";
 import { serializeProject } from "./projectSerializer.js";
@@ -98,7 +99,7 @@ function serializeAi(task: any): TaskAi {
     rejectCount: task.aiRejectCount ?? 0,
     failure: task.aiFailedAt ? { at: new Date(task.aiFailedAt).toISOString(), reason: task.aiFailReason ?? "" } : null,
     dispatch: task.aiDispatchedAt
-      ? { step: task.aiDispatchedStep, at: new Date(task.aiDispatchedAt).toISOString(), sessionUrl: task.aiSessionUrl ?? null }
+      ? { step: task.aiDispatchedStep, at: new Date(task.aiDispatchedAt).toISOString(), sessionUrl: toSessionUrl(task.aiSessionUrl) }
       : null,
   };
 }

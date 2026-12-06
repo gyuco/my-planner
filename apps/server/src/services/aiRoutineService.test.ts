@@ -19,6 +19,8 @@ const TOKEN = "sk-ant-oat01-test-token-0123456789";
 const ROUTINE = "trig_01ABCDEFGHJK";
 let fires: { url: string; headers: Record<string, string>; body: any }[] = [];
 let nextStatus = 200;
+/** Prefisso dell'id nella risposta fire: le routine reali rispondono con `cse_`. */
+let sessionPrefix = "session_";
 let pending: Promise<unknown>[] = [];
 
 async function flush() {
@@ -32,6 +34,7 @@ async function flush() {
 beforeEach(() => {
   fires = [];
   nextStatus = 200;
+  sessionPrefix = "session_";
   pending = [];
   setBackgroundRunner((task) => {
     pending.push(task);
@@ -47,7 +50,7 @@ beforeEach(() => {
     return Response.json({
       type: "routine_fire",
       claude_code_session_id: `session_${fires.length}`,
-      claude_code_session_url: `https://claude.ai/code/session_${fires.length}`,
+      claude_code_session_url: `https://claude.ai/code/${sessionPrefix}${fires.length}`,
     });
   });
 });
@@ -92,6 +95,27 @@ describe("configurazione della routine", () => {
 });
 
 describe("avvio della routine", () => {
+  it("normalizza l'id cse_ della risposta fire in session_ (salvataggio e lettura)", async () => {
+    const { project, admin } = await setup();
+    const a = await createTask(project.id, { title: "A" });
+    await setTaskAi(a.id, { enabled: true, steps: ["triage"] }, admin.id);
+    await flush();
+    await setRoutineConfig(project.id, { routineId: ROUTINE, token: TOKEN });
+    sessionPrefix = "cse_";
+
+    const res = await dispatchProject(project.id);
+    expect(res).toMatchObject({ fired: true, sessionUrl: "https://claude.ai/code/session_1" });
+    const row = await prisma.task.findUniqueOrThrow({ where: { id: a.id } });
+    expect(row.aiSessionUrl).toBe("https://claude.ai/code/session_1");
+    expect((await getRoutineConfig(project.id)).lastSessionUrl).toBe("https://claude.ai/code/session_1");
+
+    // Task gia' salvati con l'id cse_: normalizzati in lettura.
+    await prisma.task.update({ where: { id: a.id }, data: { aiSessionUrl: "https://claude.ai/code/cse_OLD" } });
+    await prisma.project.update({ where: { id: project.id }, data: { aiRoutineLastSessionUrl: "https://claude.ai/code/cse_OLD" } });
+    expect((await getTask(a.id)).ai.dispatch?.sessionUrl).toBe("https://claude.ai/code/session_OLD");
+    expect((await getRoutineConfig(project.id)).lastSessionUrl).toBe("https://claude.ai/code/session_OLD");
+  });
+
   it("una sola chiamata con tutti i task in attesa; header corretti; niente riavvii a breve; force riavvia", async () => {
     const { project, admin } = await setup();
     const a = await createTask(project.id, { title: "A" });

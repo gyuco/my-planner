@@ -491,7 +491,9 @@ export const es: Dictionary = {
   },
   taskAi: {
     session: "Sesión de Claude",
-    sessionAt: "iniciada el {date}",
+    openSession: "Abrir sesión",
+    openSessionTitle: "Abrir en claude.ai la sesión de Claude que trabaja la tarea",
+    sessionRunning: "en curso",
     running: "{step} en curso desde hace {minutes} min",
     runningBadge: "{step} en curso",
     failedBadge: "detenida",

@@ -762,3 +762,35 @@ export interface ProjectStats {
   availableTags: string[];
   availableAssignees: Array<{ id: string; name: string }>;
 }
+
+/**
+ * La risposta "fire" della routine restituisce un id di sessione `cse_…`,
+ * mentre claude.ai identifica (e apre) la stessa sessione come `session_…`
+ * con lo stesso suffisso: normalizza il percorso `/code/cse_` in `/code/session_`.
+ * Valori vuoti diventano null.
+ */
+export function toSessionUrl(url: string | null | undefined): string | null {
+  const value = url?.trim();
+  if (!value) return null;
+  return value.replace(/\/code\/cse_/, "/code/session_");
+}
+
+/**
+ * URL della sessione Claude da rendere cliccabile, o null. Solo
+ * `https://claude.ai/code/...` (host esatto, niente credenziali ne' porta):
+ * qualsiasi altro valore non diventa un link.
+ */
+export function claudeSessionHref(url: string | null | undefined): string | null {
+  const normalized = toSessionUrl(url);
+  if (!normalized) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.hostname !== "claude.ai" || parsed.port !== "") return null;
+  if (parsed.username || parsed.password) return null;
+  if (!/^\/code\/[^/]+/.test(parsed.pathname)) return null;
+  return parsed.href;
+}

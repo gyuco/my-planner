@@ -4656,6 +4656,24 @@ body.dnd-dragging * {
 }
 .task-card-ai:hover { background: var(--accent-500); color: var(--surface); border-color: var(--accent-500); }
 .task-card-ai svg { width: 0.95rem; height: 0.95rem; }
+/* Link alla sessione Claude sulla card mentre un passo AI e' in corso */
+.task-card-session {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--ochre-400);
+  color: var(--ochre-400);
+  flex-shrink: 0;
+}
+.task-card-session:hover { background: var(--ochre-400); color: var(--surface); }
+.task-card-session svg { width: 0.95rem; height: 0.95rem; }
+/* Link alla sessione Claude nel dettaglio del task */
+.ai-session-link { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.5rem; margin: 0; font-size: 0.86rem; }
+.ai-session-link a { font-weight: 600; color: var(--accent-500); text-underline-offset: 2px; }
+.ai-session-link a:hover { color: var(--accent-600); }
 /* --- Salvataggio assegnatario --- */
 /* Durante la PATCH il trigger e' disabilitato ma resta leggibile: mostra il
    nuovo valore (ottimistico) con spinner + "Salvataggio...", poi una spunta. */
