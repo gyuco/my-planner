@@ -9,6 +9,9 @@ import type {
   AiRoutineSessionResult,
   PushDevice,
   TaskAiInput,
+  AiDispatchInput,
+  AiPreset,
+  ProjectRepo,
   UserMcpToken,
   Task,
   TaskPriority,
@@ -220,8 +223,8 @@ export function removeAiRoutine(step: AiRoutineStep): Promise<AiRoutineConfig> {
 }
 
 /** Avvia subito la routine del passo in attesa del task (solo admin). */
-export function dispatchAiTask(taskId: string): Promise<AiDispatchResult> {
-  return apiFetch(`/tasks/${taskId}/ai/dispatch`, { method: "POST" });
+export function dispatchAiTask(taskId: string, input?: AiDispatchInput): Promise<AiDispatchResult> {
+  return apiFetch(`/tasks/${taskId}/ai/dispatch`, { method: "POST", ...(input ? { body: JSON.stringify(input) } : {}) });
 }
 
 /** "Rilancia" un task AI bloccato: stesso passo, resume, nota facoltativa per questo avvio (solo admin). */
@@ -245,6 +248,16 @@ export function startClaudeSession(
 /** Gruppo del progetto nella sidebar (null o "" per toglierlo). */
 export function setProjectGroup(projectId: string, groupName: string | null): Promise<Project> {
   return apiFetch(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify({ groupName }) });
+}
+
+/** Tutti i repository del progetto (uno principale, o nessuno): repoUrl diventa il principale. */
+export function setProjectRepos(projectId: string, repos: ProjectRepo[]): Promise<Project> {
+  return apiFetch(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify({ repos }) });
+}
+
+/** Preset AI predefinito del progetto (null = Completo fino a Done). */
+export function setProjectAiPreset(projectId: string, aiPreset: AiPreset | null): Promise<Project> {
+  return apiFetch(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify({ aiPreset }) });
 }
 
 /** Repository GitHub del progetto (null o "" per toglierlo). */

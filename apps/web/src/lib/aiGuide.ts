@@ -88,7 +88,7 @@ const it: GuideContent = {
       title: "5. Usa la funzionalità",
       steps: [
         "Apri un task (da admin) e nella sezione **Gestione AI** attiva **Gestisci con un modello AI**.",
-        "Scegli i **passi** (uno, due o tutti e tre) e quando essere **avvisato**, poi **Salva gestione AI**.",
+        "Scegli un **preset** (o la modalità di ogni passo: **Automatico**, **Manuale** con il pulsante Avvia, **Off** se il passo lo fa un umano) e quando essere **avvisato**, poi **Salva gestione AI**. Un task nuovo parte dal preset predefinito del progetto (impostazioni del progetto).",
         "Facoltativo: in **Note per l'agente** scrivi raccomandazioni o vincoli (es. «non toccare il modulo pagamenti»): l'agente li legge prima di iniziare e li segue in tutti i passi.",
         "Se la routine del passo è configurata parte da sola: nella scheda compaiono lo **storico sessioni** con il link alla sessione Claude e, dopo il Coder, il **branch** `claude/<id task>` e la **PR** verso `develop`. Da admin puoi anche premere **Avvia ora**.",
         "Quando il passo è chiuso il task cambia colonna, trovi un commento 🤖 con il riepilogo e ti arriva l'avviso.",
@@ -175,7 +175,7 @@ const en: GuideContent = {
       title: "5. Use the feature",
       steps: [
         "Open a task (as admin) and in the **AI handling** section turn on **Handle with an AI model**.",
-        "Pick the **steps** (one, two or all three) and when to be **notified**, then **Save AI handling**.",
+        "Pick a **preset** (or the mode of each step: **Automatic**, **Manual** with the Start button, **Off** when a human does the step) and when to be **notified**, then **Save AI handling**. A new task starts from the project default preset (project settings).",
         "Optional: in **Notes for the agent** write recommendations or constraints (e.g. “don't touch the payments module”): the agent reads them before starting and follows them in every step.",
         "If the step's routine is set up it starts by itself: the task shows the **session history** with the link to the Claude session and, after the Coder, the **branch** `claude/<task id>` and the **PR** to `develop`. As admin you can also press **Start now**.",
         "When the step is done the task changes column, you'll find a 🤖 comment with the summary and you get the alert.",
@@ -262,7 +262,7 @@ const es: GuideContent = {
       title: "5. Usa la función",
       steps: [
         "Abre una tarea (como admin) y en la sección **Gestión IA** activa **Gestionar con un modelo de IA**.",
-        "Elige los **pasos** (uno, dos o los tres) y cuándo recibir **avisos**, luego **Guardar gestión IA**.",
+        "Elige un **preset** (o el modo de cada paso: **Automático**, **Manual** con el botón Iniciar, **Off** si el paso lo hace una persona) y cuándo recibir **avisos**, luego **Guardar gestión IA**. Una tarea nueva parte del preset predeterminado del proyecto (ajustes del proyecto).",
         "Opcional: en **Notas para el agente** escribe recomendaciones o restricciones (p. ej. «no toques el módulo de pagos»): el agente las lee antes de empezar y las sigue en todos los pasos.",
         "Si la rutina del paso está configurada arranca sola: la ficha muestra el **historial de sesiones** con el enlace a la sesión de Claude y, tras el Coder, la **rama** `claude/<id tarea>` y la **PR** hacia `develop`. Como admin también puedes pulsar **Iniciar ahora**.",
         "Cuando el paso termina la tarea cambia de columna, encontrarás un comentario 🤖 con el resumen y recibirás el aviso.",

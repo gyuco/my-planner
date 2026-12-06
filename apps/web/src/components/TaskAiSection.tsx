@@ -3,14 +3,19 @@ import {
   AI_MAX_REJECTS,
   AI_NOTE_MAX_LENGTH,
   AI_NOTIFY_MODES,
+  AI_PRESETS,
+  AI_PRESET_PIPELINES,
+  AI_STEP_MODES,
   AI_STEPS,
   GITHUB_PR_URL_PATTERN,
   aiPendingStep,
+  aiPipelineFromSteps,
+  aiPipelineSteps,
+  aiPresetOf,
   aiRunningStep,
   claudeSessionHref,
-  normalizeAiSteps,
 } from "@my-planner/core";
-import type { AiNotifyMode, AiStep, Task, TaskAi } from "@my-planner/core";
+import type { AiNotifyMode, AiPipeline, AiPreset, AiStepMode, Task, TaskAi } from "@my-planner/core";
 import { ApiRequestError, dispatchAiTask, getTask, retryAiTask, setTaskAi, takeOverAiTask } from "../api";
 import { useI18n } from "../i18n";
 import { useToast } from "../lib/toast";
@@ -95,18 +100,30 @@ function AiWorkInfo({ ai }: { ai: TaskAi }) {
   );
 }
 
+/** Modalita' dei passi del task: ai.pipeline, o dai passi per le risposte senza pipeline. */
+function pipelineOf(ai: TaskAi | undefined): AiPipeline {
+  return ai?.pipeline ?? aiPipelineFromSteps(ai?.steps ?? []);
+}
+
+/** Valore del selettore preset: un preset, "custom" (personalizzata) o "project" (preset del progetto). */
+type PresetChoice = AiPreset | "custom" | "project";
+
 /**
- * Gestione AI del task nel drawer. L'admin la attiva, sceglie i passi
- * (triage da Draft a TODO, coder da TODO a Testing, reviewer da Testing a
- * Done) e quando essere avvisato. Gli altri utenti vedono solo lo stato,
- * e solo se la gestione AI e' attiva.
+ * Gestione AI del task nel drawer. L'admin la attiva, sceglie un preset o la
+ * modalita' di ogni passo (auto, manual con Avvia, off: triage da Draft a
+ * TODO, coder da TODO a Testing, reviewer da Testing a Done) e quando essere
+ * avvisato. Gli altri utenti vedono solo lo stato, e solo se la gestione AI
+ * e' attiva.
  */
 export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hideTitle = false, onSaved }: TaskAiSectionProps) {
   const { t } = useI18n();
   const toast = useToast();
   const ai = task.ai;
   const [enabled, setEnabled] = useState(ai?.enabled ?? false);
-  const [steps, setSteps] = useState<AiStep[]>(ai?.steps ?? []);
+  const [pipeline, setPipeline] = useState<AiPipeline>(pipelineOf(ai));
+  // Task mai configurato attivato senza scegliere: si salva senza modalita' e
+  // il server applica il preset predefinito del progetto.
+  const [useProjectPreset, setUseProjectPreset] = useState(false);
   const [notify, setNotify] = useState<AiNotifyMode>(ai?.notify ?? "end");
   // Nota per l'agente: resta nello stato anche se si spegne la checkbox, e si
   // salva comunque (pronta per quando la gestione AI si riattiva).
@@ -121,13 +138,16 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
 
   useEffect(() => {
     setEnabled(task.ai?.enabled ?? false);
-    setSteps(task.ai?.steps ?? []);
+    setPipeline(pipelineOf(task.ai));
+    setUseProjectPreset(false);
     setNotify(task.ai?.notify ?? "end");
     setNote(task.ai?.note ?? "");
     setError(null);
-  }, [task.id, task.ai?.enabled, task.ai?.steps.join(","), task.ai?.notify, task.ai?.note]);
+  }, [task.id, task.ai?.enabled, task.ai?.steps.join(","), JSON.stringify(task.ai?.pipeline ?? null), task.ai?.notify, task.ai?.note]);
 
   const pending = aiPendingStep(task);
+  const savedPipeline = pipelineOf(ai);
+  const pendingManual = pending !== null && savedPipeline[pending] === "manual";
   const pendingText = pending ? t.taskAi.pending.replace("{step}", t.taskAi.step[pending]) : t.taskAi.noPending;
   const running = aiRunningStep(task);
   const runningText =
@@ -168,7 +188,10 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
       <section className="drawer-section ai-section" aria-label={t.taskAi.title}>
         <h3>{t.taskAi.title}</h3>
         <p className="ai-summary">
-          {ai.steps.map((s) => t.taskAi.step[s]).join(" → ")} · {t.taskAi.notifyMode[ai.notify]}
+          {ai.steps
+            .map((s) => (savedPipeline[s] === "manual" ? `${t.taskAi.step[s]} (${t.taskAi.modeShort.manual})` : t.taskAi.step[s]))
+            .join(" → ")}{" "}
+          · {t.taskAi.notifyMode[ai.notify]}
         </p>
         {!failure && !runningText && <p className="ai-pending">{pendingText}</p>}
         {runState}
@@ -187,22 +210,37 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
 
   const unchanged =
     enabled === (ai?.enabled ?? false) &&
-    steps.join(",") === (ai?.steps ?? []).join(",") &&
+    !useProjectPreset &&
+    JSON.stringify(pipeline) === JSON.stringify(savedPipeline) &&
     notify === (ai?.notify ?? "end") &&
     note.trim() === (ai?.note ?? "");
   const noteTooLong = note.trim().length > AI_NOTE_MAX_LENGTH;
 
-  function toggleStep(step: AiStep, on: boolean) {
-    setSteps((prev) => normalizeAiSteps(on ? [...prev, step] : prev.filter((s) => s !== step)));
+  const presetChoice: PresetChoice = useProjectPreset ? "project" : aiPresetOf(pipeline) ?? "custom";
+
+  function choosePreset(value: PresetChoice) {
+    setError(null);
+    if (value === "project") {
+      setUseProjectPreset(true);
+      return;
+    }
+    setUseProjectPreset(false);
+    if (value !== "custom") setPipeline({ ...AI_PRESET_PIPELINES[value] });
+  }
+
+  function chooseMode(step: (typeof AI_STEPS)[number], mode: AiStepMode) {
+    setUseProjectPreset(false);
+    setPipeline((prev) => ({ ...prev, [step]: mode }));
     setError(null);
   }
 
-  // Avvio manuale della routine del passo in attesa (anche con una sessione gia' aperta).
-  async function handleDispatch() {
+  // Avvio manuale della routine del passo in attesa: "Avvia ora" anche con
+  // una sessione gia' aperta (force), "Avvia" di un passo manual senza force.
+  async function handleDispatch(force = true) {
     setDispatching(true);
     setError(null);
     try {
-      const res = await dispatchAiTask(task.id);
+      const res = force ? await dispatchAiTask(task.id) : await dispatchAiTask(task.id, { force: false });
       if (res.fired) toast.success(t.taskAi.dispatched);
       else toast.error(t.taskAi.notDispatched.replace("{reason}", res.reason ?? "?"));
       onSaved(await getTask(task.id));
@@ -248,7 +286,7 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
   }
 
   async function handleSave() {
-    if (enabled && steps.length === 0) {
+    if (enabled && !useProjectPreset && aiPipelineSteps(pipeline).length === 0) {
       setError(t.taskAi.needStep);
       return;
     }
@@ -259,7 +297,10 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
     setSaving(true);
     setError(null);
     try {
-      const updated = await setTaskAi(task.id, { enabled, steps, notify, note: note.trim() || null });
+      const updated = await setTaskAi(
+        task.id,
+        useProjectPreset ? { enabled, notify, note: note.trim() || null } : { enabled, pipeline, notify, note: note.trim() || null },
+      );
       onSaved(updated);
       toast.success(t.taskAi.saved);
     } catch (err) {
@@ -289,6 +330,8 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
           checked={enabled}
           onChange={(e) => {
             setEnabled(e.target.checked);
+            // Task mai configurato: si propone il preset predefinito del progetto.
+            if (e.target.checked && aiPipelineSteps(pipeline).length === 0) setUseProjectPreset(true);
             setError(null);
           }}
         />
@@ -297,16 +340,40 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
 
       {enabled && (
         <>
-          <fieldset className="ai-fieldset">
-            <legend className="field-label">{t.taskAi.steps}</legend>
-            {AI_STEPS.map((step) => (
-              <label key={step} className="ai-option">
-                <input type="checkbox" checked={steps.includes(step)} onChange={(e) => toggleStep(step, e.target.checked)} />
-                <span>
-                  <strong>{t.taskAi.step[step]}</strong> <span className="ai-hint">{t.taskAi.stepHint[step]}</span>
-                </span>
-              </label>
-            ))}
+          <fieldset className="ai-fieldset ai-pipeline">
+            <legend className="field-label">{t.taskAi.modes}</legend>
+            <label className="ai-mode-row">
+              <span className="ai-mode-name">{t.taskAi.preset}</span>
+              <select aria-label={t.taskAi.preset} value={presetChoice} onChange={(e) => choosePreset(e.target.value as PresetChoice)}>
+                {useProjectPreset && <option value="project">{t.taskAi.presetProject}</option>}
+                {AI_PRESETS.map((preset) => (
+                  <option key={preset} value={preset}>
+                    {t.taskAi.presetName[preset]}
+                  </option>
+                ))}
+                {presetChoice === "custom" && <option value="custom">{t.taskAi.presetCustom}</option>}
+              </select>
+            </label>
+            {!useProjectPreset &&
+              AI_STEPS.map((step) => (
+                <label key={step} className="ai-mode-row">
+                  <span className="ai-mode-name">
+                    <strong>{t.taskAi.step[step]}</strong> <span className="ai-hint">{t.taskAi.stepHint[step]}</span>
+                  </span>
+                  <select
+                    aria-label={t.taskAi.modeLabel.replace("{step}", t.taskAi.step[step])}
+                    value={pipeline[step]}
+                    onChange={(e) => chooseMode(step, e.target.value as AiStepMode)}
+                  >
+                    {AI_STEP_MODES.map((mode) => (
+                      <option key={mode} value={mode}>
+                        {t.taskAi.mode[mode]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ))}
+            <p className="ai-hint">{t.taskAi.modesHint}</p>
           </fieldset>
 
           <fieldset className="ai-fieldset">
@@ -362,8 +429,22 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
       {ai?.enabled && runState}
       {ai?.enabled && <AiSessionLink ai={ai} />}
       {ai && <AiWorkInfo ai={ai} />}
-      {ai?.enabled && !failure && (
-        <button type="button" onClick={handleDispatch} disabled={dispatching} title={t.taskAi.dispatchTitle} aria-busy={dispatching}>
+      {ai?.enabled && !failure && pendingManual && pending && (
+        <div className="ai-manual-start">
+          <p className="ai-hint">{t.taskAi.manualPending.replace("{step}", t.taskAi.step[pending])}</p>
+          <button
+            type="button"
+            onClick={() => handleDispatch(false)}
+            disabled={dispatching}
+            title={t.taskAi.startTitle}
+            aria-busy={dispatching}
+          >
+            {dispatching ? t.taskAi.dispatching : t.taskAi.start.replace("{step}", t.taskAi.step[pending])}
+          </button>
+        </div>
+      )}
+      {ai?.enabled && !failure && !pendingManual && (
+        <button type="button" onClick={() => handleDispatch()} disabled={dispatching} title={t.taskAi.dispatchTitle} aria-busy={dispatching}>
           {dispatching ? t.taskAi.dispatching : t.taskAi.dispatch}
         </button>
       )}
