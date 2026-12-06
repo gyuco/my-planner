@@ -6,7 +6,7 @@ import { LanguageProvider } from "../i18n";
 import { LOCALE_STORAGE_KEY } from "../i18n/config";
 import { ToastProvider } from "../lib/toast";
 
-const api = vi.hoisted(() => ({ dispatchAiTask: vi.fn(), getTask: vi.fn() }));
+const api = vi.hoisted(() => ({ dispatchAiTask: vi.fn(), getTask: vi.fn(), retryAiTask: vi.fn(), takeOverAiTask: vi.fn() }));
 vi.mock("../api", async (importOriginal) => ({ ...(await importOriginal<typeof import("../api")>()), ...api }));
 
 import { TaskAiSection } from "./TaskAiSection";
@@ -114,5 +114,71 @@ describe("TaskAiSection: branch, PR, storico sessioni, Avvia ora", () => {
     renderSection(task(), true);
     fireEvent.click(screen.getByRole("button", { name: "Avvia ora" }));
     expect(await screen.findByText(/Routine Reviewer non configurata/)).toBeTruthy();
+  });
+});
+
+describe("TaskAiSection: task bloccato, Rilancia e Prendo io", () => {
+  beforeEach(() => localStorage.setItem(LOCALE_STORAGE_KEY, "it"));
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  const blocked = () =>
+    task({
+      failure: { at: "2026-12-06T10:42:00.000Z", reason: "Test rossi" },
+      blocked: { step: "coder", cause: "ai_fail", reason: "Test rossi", at: "2026-12-06T10:42:00.000Z", sessionUrl: null },
+    });
+
+  it("mostra passo e motivo del blocco; l'admin vede Rilancia (con nota) e Prendo io, non Avvia ora", () => {
+    renderSection(blocked(), true);
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("Coder");
+    expect(status.textContent).toContain("Test rossi");
+    expect(screen.getByRole("button", { name: "Rilancia" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Prendo io" })).toBeTruthy();
+    expect(screen.getByLabelText("Nota per il rilancio (facoltativa)")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Avvia ora" })).toBeNull();
+  });
+
+  it("il manager vede il blocco ma non le azioni di sblocco", () => {
+    renderSection(blocked(), false);
+    expect(screen.getByRole("status").textContent).toContain("Test rossi");
+    expect(screen.queryByRole("button", { name: "Rilancia" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Prendo io" })).toBeNull();
+  });
+
+  it("Rilancia invia la nota e ricarica il task", async () => {
+    const reloaded = task();
+    api.retryAiTask.mockResolvedValue({ fired: true, taskId: "t1", step: "coder", sessionUrl: null, reason: null });
+    api.getTask.mockResolvedValue(reloaded);
+    const onSaved = vi.fn();
+    renderSection(blocked(), true, onSaved);
+    fireEvent.change(screen.getByLabelText("Nota per il rilancio (facoltativa)"), { target: { value: "  Usa il mock  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Rilancia" }));
+    await waitFor(() => expect(api.retryAiTask).toHaveBeenCalledWith("t1", "Usa il mock"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(reloaded));
+    expect(await screen.findByText(/Passo rilanciato/)).toBeTruthy();
+  });
+
+  it("Rilancia senza nota passa null; se non parte mostra il motivo", async () => {
+    api.retryAiTask.mockResolvedValue({ fired: false, taskId: "t1", step: "coder", sessionUrl: null, reason: "Avvio della routine fallito (HTTP 500)" });
+    api.getTask.mockResolvedValue(blocked());
+    renderSection(blocked(), true);
+    fireEvent.click(screen.getByRole("button", { name: "Rilancia" }));
+    await waitFor(() => expect(api.retryAiTask).toHaveBeenCalledWith("t1", null));
+    expect(await screen.findByText(/HTTP 500/)).toBeTruthy();
+  });
+
+  it("Prendo io sblocca e passa il task all'utente", async () => {
+    const updated = task({ steps: ["triage", "reviewer"] });
+    api.takeOverAiTask.mockResolvedValue(updated);
+    const onSaved = vi.fn();
+    renderSection(blocked(), true, onSaved);
+    fireEvent.click(screen.getByRole("button", { name: "Prendo io" }));
+    await waitFor(() => expect(api.takeOverAiTask).toHaveBeenCalledWith("t1"));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(updated));
+    expect(await screen.findByText(/Il task e' tuo/)).toBeTruthy();
   });
 });

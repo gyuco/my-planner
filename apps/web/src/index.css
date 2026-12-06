@@ -3984,17 +3984,25 @@ body.dnd-dragging * {
   font-size: 0.84rem;
 }
 
-/* Gestione AI: passo in corso / percorso fermato */
+/* Gestione AI: passo in corso / task bloccato */
 .badge-ai-running {
   color: var(--surface);
   background: var(--ochre-400);
   border-color: var(--ochre-400);
 }
-.badge-ai-failed {
+.badge-ai-blocked {
   color: var(--surface);
   background: var(--danger);
   border-color: var(--danger);
+  max-width: 100%;
+  align-items: flex-start;
+  border-radius: var(--r-md);
+  white-space: normal;
+  text-align: left;
+  line-height: 1.3;
 }
+.badge-ai-blocked svg { flex: none; margin-top: 0.15rem; }
+.badge-ai-blocked .badge-ai-step { min-width: 0; overflow-wrap: anywhere; }
 .ai-running { margin: 0; font-size: 0.82rem; color: var(--warning); font-weight: 600; }
 .ai-failure {
   margin: 0;
@@ -4605,6 +4613,10 @@ body.dnd-dragging * {
   line-height: 1.45;
   font-weight: 400;
 }
+/* Sblocco di un task AI bloccato: nota per il rilancio, Rilancia e Prendo io. */
+.ai-section .ai-unblock { display: flex; flex-direction: column; gap: 0.35rem; width: 100%; min-width: 0; }
+.ai-section .ai-unblock textarea { min-height: 4.5rem; resize: vertical; line-height: 1.45; font-weight: 400; }
+.ai-unblock-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .ai-note-meta {
   display: flex;
   align-items: flex-start;
@@ -4628,6 +4640,7 @@ body.dnd-dragging * {
 @media (max-width: 640px) {
   /* >= 16px evita lo zoom automatico di iOS al focus. */
   .ai-section .ai-note-field textarea { font-size: 1rem; min-height: 9rem; }
+  .ai-section .ai-unblock textarea { font-size: 1rem; }
 }
 
 /* Barra "Gestione AI" in cima al drawer: riepilogo + pulsante che apre la modal. */

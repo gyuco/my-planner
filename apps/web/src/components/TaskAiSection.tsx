@@ -11,7 +11,7 @@ import {
   normalizeAiSteps,
 } from "@my-planner/core";
 import type { AiNotifyMode, AiStep, Task, TaskAi } from "@my-planner/core";
-import { ApiRequestError, dispatchAiTask, getTask, setTaskAi } from "../api";
+import { ApiRequestError, dispatchAiTask, getTask, retryAiTask, setTaskAi, takeOverAiTask } from "../api";
 import { useI18n } from "../i18n";
 import { useToast } from "../lib/toast";
 import { Link } from "react-router-dom";
@@ -115,6 +115,9 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
   const [error, setError] = useState<string | null>(null);
   const [claudeSessionOpen, setClaudeSessionOpen] = useState(false);
   const [dispatching, setDispatching] = useState(false);
+  // Sblocco di un task bloccato: nota per il solo rilancio, azione in corso.
+  const [retryNote, setRetryNote] = useState("");
+  const [unblocking, setUnblocking] = useState<"retry" | "takeOver" | null>(null);
 
   useEffect(() => {
     setEnabled(task.ai?.enabled ?? false);
@@ -134,7 +137,15 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
           .replace("{minutes}", String(Math.max(1, Math.round((Date.now() - new Date(ai.running.startedAt).getTime()) / 60000))))
       : null;
   const failure = ai?.enabled ? ai.failure : null;
+  const blocked = failure ? ai?.blocked ?? null : null;
   const rejectCount = ai?.rejectCount ?? 0;
+  const failureText = blocked
+    ? (blocked.step ? t.taskAi.blocked.replace("{step}", t.taskAi.step[blocked.step]) : t.taskAi.blockedUnknownStep)
+        .replace("{cause}", t.taskAi.blockedCause[blocked.cause])
+        .replace("{reason}", blocked.reason)
+    : failure
+      ? t.taskAi.failed.replace("{reason}", failure.reason)
+      : null;
 
   // Stato dell'esecuzione (passo in corso, rimandi, percorso fermato): uguale per admin e manager.
   const runState = (
@@ -143,9 +154,9 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
       {rejectCount > 0 && (
         <p className="ai-hint">{t.taskAi.rejects.replace("{count}", String(rejectCount)).replace("{max}", String(AI_MAX_REJECTS))}</p>
       )}
-      {failure && (
+      {failureText && (
         <p className="ai-failure" role="status">
-          {t.taskAi.failed.replace("{reason}", failure.reason)}
+          {failureText}
         </p>
       )}
     </>
@@ -186,22 +197,6 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
     setError(null);
   }
 
-  async function handleResume() {
-    if (!ai) return;
-    setSaving(true);
-    setError(null);
-    try {
-      // Salvare di nuovo la configurazione azzera fallimento, blocco e rimandi.
-      const updated = await setTaskAi(task.id, { enabled: true, steps: ai.steps, notify: ai.notify });
-      onSaved(updated);
-      toast.success(t.taskAi.resumed);
-    } catch (err) {
-      setError(err instanceof ApiRequestError ? err.message : t.taskAi.saveError);
-    } finally {
-      setSaving(false);
-    }
-  }
-
   // Avvio manuale della routine del passo in attesa (anche con una sessione gia' aperta).
   async function handleDispatch() {
     setDispatching(true);
@@ -215,6 +210,40 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
       setError(err instanceof ApiRequestError ? err.message : t.taskAi.dispatchError);
     } finally {
       setDispatching(false);
+    }
+  }
+
+  // Rilancia: stesso passo, nella stessa colonna, con la nota per questo avvio.
+  async function handleRetry() {
+    setUnblocking("retry");
+    setError(null);
+    try {
+      const res = await retryAiTask(task.id, retryNote.trim() || null);
+      if (res.fired) {
+        toast.success(t.taskAi.retried);
+        setRetryNote("");
+      } else {
+        toast.error(t.taskAi.notRetried.replace("{reason}", res.reason ?? "?"));
+      }
+      onSaved(await getTask(task.id));
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : t.taskAi.retryError);
+    } finally {
+      setUnblocking(null);
+    }
+  }
+
+  // Prendo io: il passo bloccato esce dalla gestione AI e il task passa all'utente.
+  async function handleTakeOver() {
+    setUnblocking("takeOver");
+    setError(null);
+    try {
+      onSaved(await takeOverAiTask(task.id));
+      toast.success(t.taskAi.tookOver);
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.message : t.taskAi.takeOverError);
+    } finally {
+      setUnblocking(null);
     }
   }
 
@@ -339,9 +368,39 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
         </button>
       )}
       {failure && (
-        <button type="button" onClick={handleResume} disabled={saving}>
-          {t.taskAi.resume}
-        </button>
+        <div className="ai-unblock">
+          <label className="field-label" htmlFor={`ai-retry-note-${task.id}`}>
+            {t.taskAi.retryNoteLabel}
+          </label>
+          <textarea
+            id={`ai-retry-note-${task.id}`}
+            value={retryNote}
+            rows={3}
+            maxLength={AI_NOTE_MAX_LENGTH}
+            placeholder={t.taskAi.retryNotePlaceholder}
+            onChange={(e) => setRetryNote(e.target.value)}
+          />
+          <div className="ai-unblock-actions">
+            <button
+              type="button"
+              onClick={handleRetry}
+              disabled={unblocking !== null}
+              aria-busy={unblocking === "retry"}
+              title={t.taskAi.retryTitle}
+            >
+              {unblocking === "retry" ? t.taskAi.retrying : t.taskAi.retry}
+            </button>
+            <button
+              type="button"
+              onClick={handleTakeOver}
+              disabled={unblocking !== null}
+              aria-busy={unblocking === "takeOver"}
+              title={t.taskAi.takeOverTitle}
+            >
+              {t.taskAi.takeOver}
+            </button>
+          </div>
+        </div>
       )}
       {!enabled && !ai?.enabled && <p className="ai-hint">{t.taskAi.disabled}</p>}
       {error && <p className="login-error" role="alert">{error}</p>}
