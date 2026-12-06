@@ -31,7 +31,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function setup() {
   const project = await createProject("Clinica");
   await updateProject(project.id, { repoUrl: "gyuco/clinica" });
-  await setRoutineConfig(project.id, { routineId: "trig_01ABCDEFGHJK", token: "sk-ant-oat01-test-token-0123456789" });
+  await setRoutineConfig("interactive", { routineId: "trig_01ABCDEFGHJK", token: "sk-ant-oat01-test-token-0123456789" });
   const manager = await createUser({
     email: "manager@example.com",
     password: "password-123",

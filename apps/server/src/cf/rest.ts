@@ -86,11 +86,14 @@ import {
   moveTaskInputSchema,
   sendBackTaskInputSchema,
   taskAiInputSchema,
+  aiRetryInputSchema,
+  aiDispatchInputSchema,
   pushSubscriptionInputSchema,
   aiRoutineInputSchema,
   aiRoutineSessionInputSchema,
   dependencyInputSchema,
   commentInputSchema,
+  aiAnswerInputSchema,
   projectNameInputSchema,
   projectUpdateInputSchema,
   projectTokenInputSchema,
@@ -115,15 +118,18 @@ import {
   similarTasksInputSchema,
 } from "../lib/validation.js";
 import { prisma } from "../lib/prisma.js";
+import { answerAiQuestions } from "../services/aiService.js";
 import { hashToken, listUserMcpTokens, revokeUserMcpToken } from "../mcp/auth.js";
 import { getVapidPublicKey, listDevices, removeDevice, sendTestPush, subscribeDevice } from "../services/pushService.js";
 import {
   clearRoutineConfig,
-  dispatchProject,
-  getRoutineConfig,
+  dispatchTask,
+  listRoutineConfigs,
+  retryAiTask,
   setRoutineConfig,
   startInteractiveSession,
 } from "../services/aiRoutineService.js";
+import { takeOverAiTask } from "../services/aiService.js";
 
 /**
  * REST API su Hono (CF3/CF5/CF8): porting 1:1 delle route Fastify
@@ -332,24 +338,7 @@ export function buildRestApp() {
     return c.json(await updateProject(c.req.param("projectId"), body));
   });
 
-  // Routine Claude Code per l'avvio automatico dei passi AI (solo admin).
-  app.get("/projects/:projectId/ai-routine", async (c) => {
-    assertAdmin(c.get("user"));
-    return c.json(await getRoutineConfig(c.req.param("projectId")));
-  });
-  app.put("/projects/:projectId/ai-routine", async (c) => {
-    assertAdmin(c.get("user"));
-    const body = aiRoutineInputSchema.parse(await c.req.json().catch(() => ({})));
-    return c.json(await setRoutineConfig(c.req.param("projectId"), body));
-  });
-  app.delete("/projects/:projectId/ai-routine", async (c) => {
-    assertAdmin(c.get("user"));
-    return c.json(await clearRoutineConfig(c.req.param("projectId")));
-  });
-  app.post("/projects/:projectId/ai-routine/run", async (c) => {
-    assertAdmin(c.get("user"));
-    return c.json(await dispatchProject(c.req.param("projectId"), { force: true }));
-  });
+  // Sessione interattiva con la routine globale interactive (solo admin).
   app.post("/projects/:projectId/ai-routine/session", async (c) => {
     assertAdmin(c.get("user"));
     const body = aiRoutineSessionInputSchema.parse(await c.req.json().catch(() => ({})));
@@ -494,6 +483,40 @@ export function buildRestApp() {
     await assertTaskAccess(user, c.req.param("taskId"));
     const body = taskAiInputSchema.parse(await c.req.json().catch(() => ({})));
     return c.json(await setTaskAi(c.req.param("taskId"), body, user.id, userActor(user)));
+  });
+
+  // Avvio manuale della routine del passo in attesa (solo admin): passi auto
+  // e manual (Avvia), mai off; force omesso = true ("Avvia ora").
+  app.post("/tasks/:taskId/ai/dispatch", async (c) => {
+    const user = c.get("user");
+    assertAdmin(user);
+    await assertTaskAccess(user, c.req.param("taskId"));
+    const { force } = aiDispatchInputSchema.parse(await c.req.json().catch(() => ({})));
+    return c.json(await dispatchTask(c.req.param("taskId"), { manual: true, force: force ?? true }));
+  });
+
+  // Risposta alle domande del triage (membri e admin): commento ai_answer, il triage riparte.
+  app.post("/tasks/:taskId/ai/answer", async (c) => {
+    const user = c.get("user");
+    await assertTaskAccess(user, c.req.param("taskId"));
+    const { answers } = aiAnswerInputSchema.parse(await c.req.json().catch(() => ({})));
+    return c.json(await answerAiQuestions(c.req.param("taskId"), answers, userActor(user)), 201);
+  });
+
+  // Sblocco di un task AI bloccato (solo admin): Rilancia / Prendo io.
+  app.post("/tasks/:taskId/ai/retry", async (c) => {
+    const user = c.get("user");
+    assertAdmin(user);
+    await assertTaskAccess(user, c.req.param("taskId"));
+    const body = aiRetryInputSchema.parse(await c.req.json().catch(() => ({})));
+    return c.json(await retryAiTask(c.req.param("taskId"), body));
+  });
+
+  app.post("/tasks/:taskId/ai/take-over", async (c) => {
+    const user = c.get("user");
+    assertAdmin(user);
+    await assertTaskAccess(user, c.req.param("taskId"));
+    return c.json(await takeOverAiTask(c.req.param("taskId"), user.id, userActor(user)));
   });
 
   app.delete("/tasks/:taskId", async (c) => {
@@ -708,6 +731,14 @@ export function buildRestApp() {
   });
 
   app.post("/settings/voice/test", async (c) => c.json(await testVoiceSettings()));
+
+  // Routine AI globali (una per passo). Il token non viene mai restituito.
+  app.get("/settings/ai-routines", async (c) => c.json(await listRoutineConfigs()));
+  app.put("/settings/ai-routines/:step", async (c) => {
+    const body = aiRoutineInputSchema.parse(await c.req.json().catch(() => ({})));
+    return c.json(await setRoutineConfig(c.req.param("step") as any, body));
+  });
+  app.delete("/settings/ai-routines/:step", async (c) => c.json(await clearRoutineConfig(c.req.param("step") as any)));
 
   // Verifica del modello del pre-triage (stessa chiave, metadati: nessun costo).
   app.post("/settings/voice/pretriage-test", async (c) => c.json(await testPretriageSettings()));

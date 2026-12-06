@@ -62,7 +62,7 @@ afterEach(async () => {
 async function setup() {
   const project = await createProject("Clinica");
   await updateProject(project.id, { repoUrl: "gyuco/clinica" });
-  await setRoutineConfig(project.id, { routineId: "trig_01ABCDEFGHJK", token: "sk-ant-oat01-test-token-0123456789" });
+  await setRoutineConfig("interactive", { routineId: "trig_01ABCDEFGHJK", token: "sk-ant-oat01-test-token-0123456789" });
   const manager = await createUser({
     email: "manager@example.com",
     password: "password-123",
@@ -99,7 +99,8 @@ describe("REST Node POST /projects/:projectId/ai-routine/session", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ sessionUrl: "https://claude.ai/code/session_1" });
     expect(fires).toHaveLength(1);
-    expect(fires[0].body.text.endsWith("Richiesta:\nAggiorna il README")).toBe(true);
+    expect(fires[0].url).toContain("trig_01ABCDEFGHJK");
+    expect(JSON.parse(fires[0].body.text.split("\n").slice(1).join("\n")).request).toBe("Aggiorna il README");
   });
 
   it("messaggio vuoto: 400 senza avvio", async () => {

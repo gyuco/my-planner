@@ -164,6 +164,7 @@ export function NotificationsBell({ onOpenTask }: NotificationsBellProps) {
     if (item.type === "task.status_changed") return fill(t.notifications.statusChanged, vars);
     if (item.type === "task.assigned") return fill(t.notifications.assigned, vars);
     if (item.type === "ai.failed") return fill(t.notifications.aiFailed, vars);
+    if (item.type === "ai.asked") return fill(t.notifications.aiAsked, vars);
     return fill(t.notifications.commented, vars);
   }
 

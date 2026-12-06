@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react";
-import type { Project, ProjectToken } from "@my-planner/core";
+import { AI_DEFAULT_PRESET, AI_PRESETS } from "@my-planner/core";
+import type { AiPreset, Project, ProjectRepo, ProjectToken } from "@my-planner/core";
 import {
   ApiRequestError,
   archiveProject,
   createProjectToken,
   listProjectTokens,
   renameProject,
+  setProjectAiPreset,
   setProjectGroup,
-  setProjectRepo,
+  setProjectRepos,
   revokeProjectToken,
 } from "../api";
 import { useI18n } from "../i18n";
 import { ProjectStatusesSection } from "./ProjectStatusesSection";
-import { AiRoutineSection } from "./AiRoutineSection";
 import { mcpBaseUrl } from "../lib/mcp";
 
 interface ProjectSettingsModalProps {
@@ -43,10 +44,18 @@ export function ProjectSettingsModal({
   const [savingGroup, setSavingGroup] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
   const [groupSaved, setGroupSaved] = useState(false);
-  const [repoUrl, setRepoUrl] = useState(project.repoUrl ?? "");
+  // Repository del progetto (uno principale): si modificano qui e si salvano insieme.
+  const savedRepos = project.repos ?? [];
+  const [repos, setRepos] = useState<ProjectRepo[]>(savedRepos);
+  const [newRepo, setNewRepo] = useState("");
   const [savingRepo, setSavingRepo] = useState(false);
   const [repoError, setRepoError] = useState<string | null>(null);
   const [repoSaved, setRepoSaved] = useState(false);
+  const savedPreset: AiPreset = project.aiPreset ?? AI_DEFAULT_PRESET;
+  const [aiPreset, setAiPreset] = useState<AiPreset>(savedPreset);
+  const [savingPreset, setSavingPreset] = useState(false);
+  const [presetError, setPresetError] = useState<string | null>(null);
+  const [presetSaved, setPresetSaved] = useState(false);
 
   const [tokens, setTokens] = useState<ProjectToken[]>([]);
   const [tokensError, setTokensError] = useState<string | null>(null);
@@ -107,20 +116,63 @@ export function ProjectSettingsModal({
     }
   }
 
-  async function handleSaveRepo(e: React.FormEvent) {
+  function handleAddRepo(e: React.FormEvent) {
     e.preventDefault();
+    const repo = newRepo.trim();
+    if (!repo) return;
+    // Il primo repository diventa il principale.
+    setRepos((prev) => [...prev, { repo, primary: prev.length === 0 }]);
+    setNewRepo("");
+    setRepoSaved(false);
+  }
+
+  function handleRemoveRepo(index: number) {
+    setRepos((prev) => {
+      const next = prev.filter((_, i) => i !== index);
+      // Tolto il principale, lo diventa il primo rimasto.
+      if (next.length > 0 && !next.some((r) => r.primary)) next[0] = { ...next[0], primary: true };
+      return next;
+    });
+    setRepoSaved(false);
+  }
+
+  function handlePrimaryRepo(index: number) {
+    setRepos((prev) => prev.map((r, i) => ({ ...r, primary: i === index })));
+    setRepoSaved(false);
+  }
+
+  const reposUnchanged = JSON.stringify(repos) === JSON.stringify(savedRepos);
+
+  async function handleSaveRepo() {
     setRepoError(null);
     setRepoSaved(false);
     setSavingRepo(true);
     try {
-      const updated = await setProjectRepo(project.id, repoUrl.trim() || null);
-      setRepoUrl(updated.repoUrl ?? "");
+      const updated = await setProjectRepos(project.id, repos);
+      setRepos(updated.repos ?? []);
       setRepoSaved(true);
       onChanged();
     } catch (err) {
       setRepoError(err instanceof ApiRequestError ? err.message : t.projectSettings.repoError);
     } finally {
       setSavingRepo(false);
+    }
+  }
+
+  async function handleSavePreset(e: React.FormEvent) {
+    e.preventDefault();
+    setPresetError(null);
+    setPresetSaved(false);
+    setSavingPreset(true);
+    try {
+      const updated = await setProjectAiPreset(project.id, aiPreset);
+      setAiPreset(updated.aiPreset ?? AI_DEFAULT_PRESET);
+      setPresetSaved(true);
+      onChanged();
+    } catch (err) {
+      setPresetError(err instanceof ApiRequestError ? err.message : t.projectSettings.aiPresetError);
+    } finally {
+      setSavingPreset(false);
     }
   }
 
@@ -254,34 +306,88 @@ export function ProjectSettingsModal({
           {groupSaved && <p className="profile-saved">{t.projectSettings.groupSaved}</p>}
           {groupError && <p className="login-error">{groupError}</p>}
 
-          <label htmlFor="project-repo" className="field-label repo-label">
+          <span className="field-label repo-label" id="project-repos-title">
             {t.projectSettings.repo}
-          </label>
-          <form className="drawer-inline-form" onSubmit={handleSaveRepo}>
+          </span>
+          {repos.length === 0 ? (
+            <p className="ai-hint">{t.projectSettings.reposEmpty}</p>
+          ) : (
+            <ul className="project-repos" aria-label={t.projectSettings.reposList}>
+              {repos.map((r, i) => (
+                <li key={`${r.repo}-${i}`}>
+                  <label className="project-repo-primary">
+                    <input
+                      type="radio"
+                      name={`project-repo-primary-${project.id}`}
+                      checked={r.primary}
+                      onChange={() => handlePrimaryRepo(i)}
+                      aria-label={t.projectSettings.repoPrimaryAria.replace("{repo}", r.repo)}
+                    />
+                    <span>{t.projectSettings.repoPrimary}</span>
+                  </label>
+                  <code className="project-repo-name">{r.repo}</code>
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => handleRemoveRepo(i)}
+                    aria-label={t.projectSettings.repoRemoveAria.replace("{repo}", r.repo)}
+                  >
+                    {t.common.remove}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form className="drawer-inline-form" onSubmit={handleAddRepo}>
             <input
               id="project-repo"
-              value={repoUrl}
-              onChange={(e) => {
-                setRepoUrl(e.target.value);
-                setRepoSaved(false);
-              }}
+              value={newRepo}
+              onChange={(e) => setNewRepo(e.target.value)}
               placeholder={t.projectSettings.repoPlaceholder}
+              aria-label={t.projectSettings.repoAddLabel}
               maxLength={300}
               inputMode="url"
               autoComplete="off"
             />
-            <button type="submit" disabled={savingRepo || repoUrl.trim() === (project.repoUrl ?? "")}>
-              {savingRepo ? t.projectSettings.saving : t.projectSettings.repoSave}
+            <button type="submit" disabled={!newRepo.trim()}>
+              {t.projectSettings.repoAdd}
             </button>
           </form>
+          <button type="button" onClick={handleSaveRepo} disabled={savingRepo || reposUnchanged}>
+            {savingRepo ? t.projectSettings.saving : t.projectSettings.repoSave}
+          </button>
           <p className="ai-hint">{t.projectSettings.repoHint}</p>
           {repoSaved && <p className="profile-saved">{t.projectSettings.repoSaved}</p>}
           {repoError && <p className="login-error">{repoError}</p>}
+
+          <label htmlFor="project-ai-preset" className="field-label repo-label">
+            {t.projectSettings.aiPreset}
+          </label>
+          <form className="drawer-inline-form" onSubmit={handleSavePreset}>
+            <select
+              id="project-ai-preset"
+              value={aiPreset}
+              onChange={(e) => {
+                setAiPreset(e.target.value as AiPreset);
+                setPresetSaved(false);
+              }}
+            >
+              {AI_PRESETS.map((preset) => (
+                <option key={preset} value={preset}>
+                  {t.taskAi.presetName[preset]}
+                </option>
+              ))}
+            </select>
+            <button type="submit" disabled={savingPreset || aiPreset === savedPreset}>
+              {savingPreset ? t.projectSettings.saving : t.projectSettings.aiPresetSave}
+            </button>
+          </form>
+          <p className="ai-hint">{t.projectSettings.aiPresetHint}</p>
+          {presetSaved && <p className="profile-saved">{t.projectSettings.aiPresetSaved}</p>}
+          {presetError && <p className="login-error">{presetError}</p>}
         </section>
 
         <ProjectStatusesSection projectId={project.id} onChanged={() => onStatusesChanged?.()} />
-
-        {isAdmin && <AiRoutineSection project={project} onChanged={onChanged} />}
 
         <section className="drawer-section">
           <h3>{t.projectSettings.mcpTokens}</h3>

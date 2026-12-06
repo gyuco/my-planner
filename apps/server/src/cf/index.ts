@@ -7,6 +7,7 @@ import { createR2AttachmentStorage } from "./storage/r2.js";
 import { handleMcpRequest, handleMcpAttachmentDownload } from "./mcp.js";
 import { handleOAuthRequest } from "./oauth.js";
 import { buildStandupReport, renderStandupHtml, renderStandupText } from "./standup.js";
+import { expireStaleAiRuns } from "../services/aiService.js";
 import { sendStandupEmail } from "./email.js";
 import { cfSmtpSocketFactory } from "./smtpSocket.js";
 import { setBackgroundRunner, setSmtpSocketFactory } from "../lib/email/provider.js";
@@ -72,8 +73,10 @@ setAiRuntimeProvider(() => {
   return env ? { ai: env.AI ?? null, vectorize: env.VECTORIZE ?? null } : null;
 });
 
-// Deve restare allineato a [triggers].crons in wrangler.toml.
+// Devono restare allineati a [triggers].crons in wrangler.toml.
 const STANDUP_CRON = "0 6 * * *";
+/** Scadenza dei passi AI non rinnovati con ai_heartbeat (blocco lock_expired). */
+const AI_EXPIRY_CRON = "*/5 * * * *";
 
 // Il bootstrap dell'utente unico va fatto una volta sola per isolate, ma NON
 // puo' essere memoizzato come promise condivisa: una promise creata in una
@@ -116,14 +119,24 @@ export default {
     }));
   },
 
-  // Standup giornaliero (CF: Cron Trigger, vedi wrangler.toml [triggers]).
-  // Legge direttamente D1 (tutti i progetti, non scoped come un token MCP)
-  // e invia il riepilogo via SMTP Gmail (src/cf/email.ts).
+  // Cron Trigger (vedi wrangler.toml [triggers]): standup giornaliero e
+  // scadenza dei passi AI ogni 5 minuti. Lo standup legge direttamente D1
+  // (tutti i progetti, non scoped come un token MCP) e invia il riepilogo via
+  // SMTP Gmail (src/cf/email.ts).
   async scheduled(event: ScheduledEvent, env: CfEnv, ctx: ExecutionContext): Promise<void> {
     // Cloudflare può continuare a consegnare cron trigger rimossi dalla config
     // (visto in produzione: un "* * * * *" di test ha inviato una mail al minuto
     // per un'ora, sopravvivendo sia al deploy corretto sia alla cancellazione
-    // via API). L'handler risponde solo allo schedule atteso.
+    // via API). L'handler risponde solo agli schedule attesi.
+    if (event.cron === AI_EXPIRY_CRON) {
+      ctx.waitUntil(
+        invocation.run({ env, ctx }, () => withRequestPrisma(env, async () => {
+          await prepareRequest(env);
+          await expireStaleAiRuns();
+        }))
+      );
+      return;
+    }
     if (event.cron !== STANDUP_CRON) return;
 
     ctx.waitUntil(

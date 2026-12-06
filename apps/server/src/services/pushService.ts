@@ -202,6 +202,7 @@ const TEXT = {
     aiEnd: (t: string, to: string) => `«${t}» è ora in ${to}`,
     aiEachTitle: (p: string) => `AI · ${p}`,
     aiFailed: (t: string) => `Gestione AI fermata su «${t}»`,
+    aiAsked: (t: string) => `Il triage di «${t}» ha domande per te`,
   },
   en: {
     mcp: "An AI agent",
@@ -215,6 +216,7 @@ const TEXT = {
     aiEnd: (t: string, to: string) => `“${t}” is now in ${to}`,
     aiEachTitle: (p: string) => `AI · ${p}`,
     aiFailed: (t: string) => `AI handling stopped on “${t}”`,
+    aiAsked: (t: string) => `The triage of “${t}” has questions for you`,
   },
   es: {
     mcp: "Un agente de IA",
@@ -228,6 +230,7 @@ const TEXT = {
     aiEnd: (t: string, to: string) => `«${t}» ahora está en ${to}`,
     aiEachTitle: (p: string) => `IA · ${p}`,
     aiFailed: (t: string) => `Gestión IA detenida en «${t}»`,
+    aiAsked: (t: string) => `El triage de «${t}» tiene preguntas para ti`,
   },
 } as const;
 
@@ -281,6 +284,9 @@ export function renderEventPush(input: RecordTaskEventInput, ctx: EventContext, 
       break;
     case "ai.failed":
       body = t.aiFailed(title) + (input.data.excerpt ? `\n${input.data.excerpt.slice(0, 140)}` : "");
+      break;
+    case "ai.asked":
+      body = t.aiAsked(title);
       break;
     default:
       body = title;
