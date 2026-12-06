@@ -20,8 +20,8 @@ describe("prompt delle routine", () => {
       expect(text).not.toMatch(/projectId [a-z0-9]{20,}/);
       expect(text).not.toContain("gyuco/mia");
       // Solo funzioni che My Planner offre davvero: niente domande del triage
-      // (lotto C) ne' modalita' dei passi (lotto D).
-      for (const missing of ["ai_ask", "ai_question", "pipeline"]) {
+      // (lotto C).
+      for (const missing of ["ai_ask", "ai_question"]) {
         expect(text).not.toContain(missing);
       }
     }
@@ -107,5 +107,29 @@ describe("prompt delle routine", () => {
     expect(p).toContain("mai merge");
     for (const tool of ["ai_start_step", "ai_complete_step", "ai_reject", "ai_fail"]) expect(p).toContain(tool);
     expect(p).toMatch(/NON chiamare/);
+  });
+});
+
+describe("prompt delle routine: modalita' dei passi e piu' repository (lotto D)", () => {
+  it("coder: payload con pipeline; senza triage (pipeline.triage off) ricava i criteri o chiude con ai_fail", () => {
+    const p = ROUTINE_PROMPTS.coder;
+    expect(p).toContain("pipeline");
+    expect(p).toMatch(/pipeline\.triage[^\n]*"off"/);
+    expect(p).toMatch(/pipeline\.triage e' "off"[^]*ricavali[^]*troppo vaga[^]*ai_fail/);
+  });
+
+  it("reviewer: TDD dei commit solo per le PR del coder AI (prFromAiCoder), criteri ricavati senza triage", () => {
+    const p = ROUTINE_PROMPTS.reviewer;
+    expect(p).toContain("pipeline");
+    expect(p).toContain("prFromAiCoder");
+    expect(p).toMatch(/pipeline\.coder[^\n]*"off"/);
+    expect(p).toMatch(/TDD rispettato \(SOLO per le PR del coder AI\)/);
+    expect(p).toMatch(/pipeline\.triage e' "off"[^]*ricavali/);
+  });
+
+  it("coder e reviewer: i repo non primary sono in sola lettura", () => {
+    for (const step of ["coder", "reviewer"] as const) {
+      expect(ROUTINE_PROMPTS[step]).toMatch(/non primary[^.]*sola lettura/);
+    }
   });
 });
