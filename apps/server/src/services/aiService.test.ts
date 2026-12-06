@@ -93,7 +93,10 @@ describe("passi AI", () => {
     expect(aiPendingStep(t)).toBe("coder");
 
     // Completare senza ai_start_step usa il passo in attesa.
-    t = await completeAiStep(task.id, "PR #12 su branch fix/login", MCP);
+    t = await completeAiStep(task.id, "PR #12", MCP, {
+      branch: `claude/${task.id}`,
+      prUrl: "https://github.com/gyuco/clinica/pull/12",
+    });
     expect(t.status).toBe("testing");
 
     await expect(startAiStep(task.id, MCP, "coder")).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
@@ -125,7 +128,10 @@ describe("passi AI", () => {
     await moveTask(task.id, "todo");
 
     for (let round = 1; round <= 3; round++) {
-      await completeAiStep(task.id, `PR v${round}`, MCP);
+      await completeAiStep(task.id, `PR v${round}`, MCP, {
+        branch: `claude/${task.id}`,
+        prUrl: `https://github.com/gyuco/clinica/pull/${round}`,
+      });
       await expect(rejectAiStep(task.id, "", MCP)).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
       const t = await rejectAiStep(task.id, `manca il test ${round}`, MCP);
       expect(t.status).toBe("todo");

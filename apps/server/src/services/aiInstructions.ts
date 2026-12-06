@@ -1,16 +1,15 @@
 import type { AiStep } from "@my-planner/core";
 
 /**
- * Istruzioni per gli agenti che lavorano la coda AI di My Planner. Fonte
- * unica per:
- *  - il prompt MCP `work_ai_queue` (Claude Code locale e cloud, via connector);
- *  - il prompt della routine di Claude Code (avvio automatico, aiRoutineService).
+ * Istruzioni per gli agenti che lavorano la coda AI di My Planner con il
+ * prompt MCP `work_ai_queue` (Claude Code locale e cloud, via connector). Le
+ * routine globali hanno i propri prompt (routinePrompts.ts).
  * Le transizioni di colonna le decide il server: l'agente chiude il passo con
  * ai_complete_step / ai_reject / ai_fail e non usa mai move_task.
  */
 
 export interface AiInstructionsScope {
-  /** Progetto unico (connector di progetto, routine o prompt con projectId). */
+  /** Progetto unico (connector di progetto o prompt con projectId). */
   project?: { id: string; name: string; repoUrl: string | null } | null;
   /** Solo un passo (es. una sessione dedicata al reviewer). */
   step?: AiStep;
@@ -28,17 +27,21 @@ const STEP_GUIDE: Record<AiStep, string[]> = {
   ],
   coder: [
     "CODER (il task e' in TODO, passera' in Testing):",
-    "- Prima di iniziare esegui git fetch e crea il branch claude/<taskId> da origin/develop aggiornato;",
-    "  se il repository non ha un branch develop, parti dal branch di default. Mai lavorare su main o develop.",
+    "- Prima di iniziare esegui git fetch e usa SEMPRE il branch claude/<taskId>: se esiste gia' su origin riprendilo,",
+    "  altrimenti crealo da origin/develop aggiornato. Se il repository non ha il branch develop, chiudi con ai_fail",
+    "  (nessun ripiego su main o su altri branch). Mai lavorare su main o develop.",
     "- Implementa solo quanto richiesto dai criteri di accettazione; aggiungi o aggiorna i test.",
     "- Esegui test, lint e typecheck del repository e correggi finche' sono verdi.",
-    "- Apri una pull request con base develop (o il branch di default se develop non esiste), mai verso main,",
-    "  con titolo chiaro, link al task e sezioni Cosa cambia / Test.",
-    "- Chiudi con ai_complete_step: branch, link alla PR, test eseguiti con esito, eventuali limiti.",
+    "- Apri una pull request SEMPRE con base develop, mai verso main, con titolo chiaro, link al task e sezioni",
+    "  Cosa cambia / Test.",
+    "- Chiudi con ai_complete_step passando branch (\"claude/<taskId>\") e prUrl (URL della PR): sono obbligatori.",
+    "  Nel summary: test eseguiti con esito, eventuali limiti.",
+    "- Se non arrivi al verde, fai push del branch e chiudi con ai_fail passando branch (e prUrl se hai una PR draft).",
   ],
   reviewer: [
     "REVIEWER (il task e' in Testing, passera' in Done o tornera' in TODO):",
-    "- Trova la PR nei commenti del task (riepilogo del coder) e rivedila rispetto ai criteri di accettazione.",
+    "- Usa branch e PR del task: ai.branch e ai.prUrl (get_task; branch e prUrl in list_ai_tasks). Verifica che la PR",
+    "  abbia base develop (altrimenti ai_reject) e rivedila rispetto ai criteri di accettazione.",
     "- Controlla correttezza, casi limite, sicurezza, test presenti e verdi, coerenza con il codice esistente.",
     "- Se va bene: ai_complete_step con l'esito della review (la PR resta da unire a un umano, non fare merge).",
     "- Se servono modifiche: ai_reject con un elenco puntuale e verificabile di cosa cambiare.",

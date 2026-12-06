@@ -249,7 +249,9 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
       "subtaskCount/openSubtaskCount/subtaskStatusCounts e l'array subtasks (id/title/status di ciascuna); un task senza sotto-task ha " +
       "subtaskCount 0. parentId e' valorizzato solo se il task e' esso stesso una sotto-task di un altro. " +
       "Se l'URL pubblico dell'app e' configurato, la risposta include `url`: link diretto al task nella UI. " +
-      "Per i task gestiti da AI, ai.note e' la nota dell'admin per l'agente (null se assente).",
+      "Per i task gestiti da AI, ai.note e' la nota dell'admin per l'agente (null se assente), ai.branch e ai.prUrl il " +
+      "branch e la pull request del coder (null se assenti), ai.sessions lo storico degli avvii delle routine " +
+      "(step, sessionUrl, firedAt, outcome, closedAt; piu' recenti prima, max 50).",
     { taskId: z.string() },
     async ({ taskId }) =>
       withErrors(async () => {
@@ -473,8 +475,9 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
 
   const AI_WORKFLOW =
     "Flusso dei task gestiti da AI: list_ai_tasks per la coda -> ai_start_step per prendere il task (blocco 60 min) -> " +
-    "lavoro (triage: analizza e arricchisci il task con update_task; coder: implementa nel repository del progetto su un branch " +
-    "dedicato e apri una PR; reviewer: rivedi la PR) -> ai_complete_step con il riepilogo (il server sposta il task: " +
+    "lavoro (triage: analizza e arricchisci il task con update_task; coder: implementa nel repository del progetto sul branch " +
+    "claude/<taskId> creato da origin/develop e apri una PR verso develop; reviewer: rivedi la PR in ai.branch / ai.prUrl) -> " +
+    "ai_complete_step con il riepilogo (il coder passa anche branch e prUrl; il server sposta il task: " +
     "triage Draft->TODO, coder TODO->Testing, reviewer Testing->Done), oppure ai_reject (solo reviewer: torna in TODO) " +
     "o ai_fail se non riesci a completare. Non spostare i task AI con move_task. " +
     "Se il task ha una nota dell'admin (note nella coda, ai.note nel task) leggila prima di iniziare e seguila in tutti i passi.";
@@ -482,8 +485,8 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
   server.tool(
     "list_ai_tasks",
     `Coda dei task gestiti da AI con un passo in attesa (${ref.replace(/^del /, "nel ")}${scope.kind === "global" ? ", o in tutti i progetti accessibili se projectId e' omesso" : ""}), ` +
-      "dal piu' urgente. Ogni voce ha step (triage | coder | reviewer), repoUrl del progetto, rejectCount e note " +
-      "(nota dell'admin per l'agente, null se assente). " +
+      "dal piu' urgente. Ogni voce ha step (triage | coder | reviewer), repoUrl del progetto, rejectCount, note " +
+      "(nota dell'admin per l'agente, null se assente), branch e prUrl (lavoro del coder, null se assenti). " +
       "Esclude task gia' in lavorazione, fermati o (per coder) bloccati da dipendenze aperte. " + AI_WORKFLOW,
     {
       ...(scope.kind === "global" ? { projectId: z.string().optional() } : {}),
@@ -509,12 +512,15 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
   server.tool(
     "ai_complete_step",
     "Chiude con successo il passo AI di taskId: summary (markdown) diventa un commento e il server sposta il task alla " +
-      "colonna successiva (triage -> TODO, coder -> Testing, reviewer -> Done). Per il coder includi branch e link alla PR.",
-    { taskId: z.string(), summary: z.string().min(1) },
-    async ({ taskId, summary }) =>
+      "colonna successiva (triage -> TODO, coder -> Testing, reviewer -> Done). Per il coder branch e prUrl sono " +
+      "OBBLIGATORI: branch esattamente \"claude/<taskId>\", prUrl della pull request verso develop " +
+      "(https://github.com/<owner>/<repo>/pull/<numero>); vengono salvati nel task (ai.branch, ai.prUrl). " +
+      "Negli altri passi branch e prUrl sono ignorati.",
+    { taskId: z.string(), summary: z.string().min(1), branch: z.string().optional(), prUrl: z.string().optional() },
+    async ({ taskId, summary, branch, prUrl }) =>
       withErrors(async () => {
         await assertTaskInProject(taskId);
-        return completeAiStep(taskId, summary, MCP_ACTOR);
+        return completeAiStep(taskId, summary, MCP_ACTOR, { branch, prUrl });
       })
   );
 
@@ -533,12 +539,13 @@ function buildServer(scope: McpScope, extraTools?: (server: McpServer, helpers: 
   server.tool(
     "ai_fail",
     "Il passo AI di taskId non si puo' completare (informazioni mancanti, errore, task fuori portata): il task resta " +
-      "dov'e', il percorso AI si ferma e l'admin viene avvisato con il motivo.",
-    { taskId: z.string(), reason: z.string().min(1) },
-    async ({ taskId, reason }) =>
+      "dov'e', il percorso AI si ferma e l'admin viene avvisato con il motivo. branch (\"claude/<taskId>\") e prUrl " +
+      "facoltativi: il coder li passa per registrare il lavoro incompleto gia' pubblicato (salvati solo se validi).",
+    { taskId: z.string(), reason: z.string().min(1), branch: z.string().optional(), prUrl: z.string().optional() },
+    async ({ taskId, reason, branch, prUrl }) =>
       withErrors(async () => {
         await assertTaskInProject(taskId);
-        return failAiStep(taskId, reason, MCP_ACTOR);
+        return failAiStep(taskId, reason, MCP_ACTOR, { branch, prUrl });
       })
   );
 

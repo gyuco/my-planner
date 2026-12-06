@@ -1,6 +1,7 @@
 import {
   AI_NOTE_MAX_LENGTH,
   AI_NOTIFY_MODES,
+  AI_SESSIONS_LIMIT,
   AI_STEPS,
   ApiErrorException,
   normalizeAiSteps,
@@ -65,7 +66,9 @@ const TASK_INCLUDE = {
   assignee: { select: { firstName: true, lastName: true, email: true, avatarUpdatedAt: true } },
   owner: USER_NAME_SELECT,
   aiWatcher: USER_NAME_SELECT,
-} as const;
+  // Storico degli avvii delle routine (ai.sessions), piu' recenti prima.
+  aiSessions: { orderBy: [{ firedAt: "desc" as const }, { id: "desc" as const }], take: AI_SESSIONS_LIMIT },
+};
 
 /** Filtri per persona comuni a lista e board (es. "assegnati a me"). */
 interface PeopleFilters {
@@ -98,9 +101,15 @@ function serializeAi(task: any): TaskAi {
         : null,
     rejectCount: task.aiRejectCount ?? 0,
     failure: task.aiFailedAt ? { at: new Date(task.aiFailedAt).toISOString(), reason: task.aiFailReason ?? "" } : null,
-    dispatch: task.aiDispatchedAt
-      ? { step: task.aiDispatchedStep, at: new Date(task.aiDispatchedAt).toISOString(), sessionUrl: toSessionUrl(task.aiSessionUrl) }
-      : null,
+    branch: task.aiBranch ?? null,
+    prUrl: task.aiPrUrl ?? null,
+    sessions: (task.aiSessions ?? []).map((s: any) => ({
+      step: s.step,
+      sessionUrl: toSessionUrl(s.sessionUrl),
+      firedAt: new Date(s.firedAt).toISOString(),
+      outcome: s.outcome ?? null,
+      closedAt: s.closedAt ? new Date(s.closedAt).toISOString() : null,
+    })),
   };
 }
 
@@ -109,11 +118,11 @@ function serializeTask(task: any): any {
     tags, assignee, owner,
     aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiNote,
     aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason,
-    aiDispatchedStep, aiDispatchedAt, aiSessionUrl,
+    aiBranch, aiPrUrl, aiSessions,
     ...rest
   } = task;
   void [aiEnabled, aiSteps, aiNotify, aiWatcherId, aiWatcher, aiRunStep, aiRunStartedAt, aiRejectCount, aiFailedAt, aiFailReason];
-  void [aiDispatchedStep, aiDispatchedAt, aiSessionUrl, aiNote];
+  void [aiBranch, aiPrUrl, aiSessions, aiNote];
   const out: any = { ...rest, tags: tagsToArray(tags ?? "") };
   out.ai = serializeAi(task);
   out.assigneeId = task.assigneeId ?? null;
@@ -240,7 +249,7 @@ export async function updateProject(
   projectId: string,
   input: { name?: string; repoUrl?: string | null; groupName?: string | null },
 ) {
-  const project = await getProjectOrThrow(projectId);
+  await getProjectOrThrow(projectId);
   const data: { name?: string; repoUrl?: string | null; groupName?: string | null } = {};
   if (input.name !== undefined) {
     if (input.name.trim().length === 0 || input.name.length > 200) {
@@ -250,13 +259,6 @@ export async function updateProject(
   }
   if (input.repoUrl !== undefined) {
     data.repoUrl = normalizeRepoUrl(input.repoUrl);
-    // La routine AI ha bisogno del repository: non si toglie finche' e' configurata.
-    if (!data.repoUrl && project.aiRoutineId) {
-      throw new ApiErrorException(
-        "VALIDATION_ERROR",
-        "Il progetto ha una routine AI configurata: rimuovi prima la routine, poi il repository",
-      );
-    }
   }
   if (input.groupName !== undefined) {
     // Spazi multipli compattati: "Prodotto  X" e "Prodotto X" sono lo stesso gruppo.
@@ -692,6 +694,7 @@ export async function deleteTask(taskId: string, actor: Actor = SYSTEM_ACTOR) {
   await prisma.$transaction([
     prisma.comment.deleteMany({ where: { taskId } }),
     prisma.attachment.deleteMany({ where: { taskId } }),
+    prisma.aiSession.deleteMany({ where: { taskId } }),
     prisma.taskDependency.deleteMany({ where: { OR: [{ taskId }, { blockedByTaskId: taskId }] } }),
     prisma.task.deleteMany({ where: { id: taskId } }),
   ]);

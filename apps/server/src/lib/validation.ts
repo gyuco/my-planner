@@ -182,13 +182,13 @@ export const pushSubscriptionInputSchema = z.object({
   label: z.string().max(100).nullable().optional(),
 });
 
-/** Routine Claude Code del progetto per l'avvio automatico dei passi AI (solo admin). */
+/** Routine Claude Code globale di un passo (solo admin): id `trig_...` o Fire URL completo. */
 export const aiRoutineInputSchema = z.object({
-  routineId: z.string().min(1).max(100),
+  routineId: z.string().min(1).max(300),
   token: z.string().max(500).nullable().optional(),
 });
 
-/** Sessione interattiva di Claude Code avviata con la routine del progetto (solo admin). */
+/** Sessione interattiva di Claude Code avviata con la routine globale interactive (solo admin). */
 export const aiRoutineSessionInputSchema = z.object({
   message: z.string().trim().min(1).max(4000),
   taskId: z.string().min(1).optional(),

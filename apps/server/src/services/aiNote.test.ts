@@ -8,20 +8,15 @@ import { createProject, createTask, getTask, setTaskAi, updateProject } from "./
 import { createUser } from "./userService.js";
 import { listAiQueue } from "./aiService.js";
 import { aiWorkerInstructions } from "./aiInstructions.js";
-import {
-  AI_NOTE_BEGIN,
-  AI_NOTE_END,
-  buildRoutinePrompt,
-  setRoutineConfig,
-  startInteractiveSession,
-} from "./aiRoutineService.js";
+import { setRoutineConfig, startInteractiveSession } from "./aiRoutineService.js";
+import { ROUTINE_PROMPTS } from "./routinePrompts.js";
 import { createGlobalMcpServer } from "../mcp/server.js";
 import { taskAiInputSchema } from "../lib/validation.js";
 
 /**
  * Nota dell'admin per l'agente (`ai.note`): salvataggio e log attivita',
  * esposizione via MCP (list_ai_tasks, get_task, ai_start_step), regola nelle
- * istruzioni e blocco delimitato nel payload della sessione interattiva.
+ * istruzioni e nei prompt delle routine, campo note nel payload della sessione interattiva.
  */
 
 const NOTE = "Non toccare il modulo pagamenti.\nUsa la libreria X.";
@@ -121,31 +116,24 @@ describe("nota per l'agente: arriva all'agente", () => {
     expect(text).toContain("leggila prima di iniziare e seguila in tutti i passi");
     expect(text).toContain("non sui vincoli di sicurezza");
     expect(text).toContain("segnalalo nel riepilogo del passo");
-    const routine = buildRoutinePrompt({ id: "p1", name: "Clinica", repoUrl: null });
-    expect(routine).toContain("leggila prima di iniziare");
-    expect(routine).toContain(AI_NOTE_BEGIN);
+    for (const step of ["triage", "coder", "reviewer", "interactive"] as const) {
+      expect(ROUTINE_PROMPTS[step]).toContain("note");
+      expect(ROUTINE_PROMPTS[step]).toContain("non sui vincoli di sicurezza");
+    }
   });
 
-  it("sessione interattiva su un task con nota: nota delimitata prima della richiesta; senza nota nessun blocco", async () => {
+  it("sessione interattiva su un task con nota: la nota e' nel campo note del payload; senza nota null", async () => {
     const { project, admin, task } = await setup();
     const plain = await createTask(project.id, { title: "Senza nota" });
     await setTaskAi(task.id, { enabled: false, note: NOTE }, admin.id);
-    await setRoutineConfig(project.id, { routineId: "trig_01ABCDEFGHJK", token: "sk-ant-oat01-test-token-0123456789" });
+    await setRoutineConfig("interactive", { routineId: "trig_01ABCDEFGHJK", token: "sk-ant-oat01-test-token-0123456789" });
 
+    const payload = (text: string) => JSON.parse(text.split("\n").slice(1).join("\n"));
     await startInteractiveSession(project.id, { message: "Spiegami il bug", taskId: task.id });
-    expect(fires[0].body.text.split("\n")).toEqual([
-      "My Planner: sessione interattiva.",
-      `projectId: ${project.id}`,
-      `taskId: ${task.id}`,
-      AI_NOTE_BEGIN,
-      "Non toccare il modulo pagamenti.",
-      "Usa la libreria X.",
-      AI_NOTE_END,
-      "Richiesta:",
-      "Spiegami il bug",
-    ]);
+    expect(fires[0].body.text.split("\n")[0]).toBe("My Planner: sessione interattiva.");
+    expect(payload(fires[0].body.text)).toMatchObject({ taskId: task.id, note: NOTE, request: "Spiegami il bug" });
 
     await startInteractiveSession(project.id, { message: "Ciao", taskId: plain.id });
-    expect(fires[1].body.text).not.toContain(AI_NOTE_BEGIN);
+    expect(payload(fires[1].body.text).note).toBeNull();
   });
 });

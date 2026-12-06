@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import {
+  aiRoutineInputSchema,
   emailSettingsInputSchema,
   emailTestInputSchema,
   storageSettingsInputSchema,
@@ -15,6 +16,7 @@ import {
   updateVoiceSettings,
 } from "../services/voiceService.js";
 import { testPretriageSettings } from "../services/pretriageService.js";
+import { clearRoutineConfig, listRoutineConfigs, setRoutineConfig } from "../services/aiRoutineService.js";
 
 /**
  * Impostazioni globali (storage allegati, SMTP notifiche): riservate agli admin, perche'
@@ -61,6 +63,22 @@ export async function settingsRoutes(app: FastifyInstance) {
   // Verifica del modello del pre-triage (stessa chiave, metadati: nessun costo).
   app.post("/settings/voice/pretriage-test", { onRequest: [app.authenticate, app.requireAdmin] }, async () => {
     return testPretriageSettings();
+  });
+
+  // Routine AI globali (una per passo: triage, coder, reviewer, interactive).
+  // Il token del trigger non viene mai restituito.
+  app.get("/settings/ai-routines", { onRequest: [app.authenticate, app.requireAdmin] }, async () => {
+    return listRoutineConfigs();
+  });
+
+  app.put("/settings/ai-routines/:step", { onRequest: [app.authenticate, app.requireAdmin] }, async (req) => {
+    const { step } = req.params as { step: string };
+    return setRoutineConfig(step as any, aiRoutineInputSchema.parse(req.body ?? {}));
+  });
+
+  app.delete("/settings/ai-routines/:step", { onRequest: [app.authenticate, app.requireAdmin] }, async (req) => {
+    const { step } = req.params as { step: string };
+    return clearRoutineConfig(step as any);
   });
 
   // Assistente vocale: solo admin (le azioni passano poi dalle normali API

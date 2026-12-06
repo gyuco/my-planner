@@ -125,34 +125,67 @@ export interface Project {
   repoUrl?: string | null;
   /** Gruppo (solo visuale): i progetti con lo stesso gruppo stanno insieme nella sidebar. */
   groupName?: string | null;
-  /** true se e' configurata la routine Claude Code per l'avvio automatico dei passi AI. */
-  aiRoutineConfigured?: boolean;
 }
 
-/** Configurazione della routine di un progetto (GET /projects/:id/ai-routine, solo admin). */
+/**
+ * Routine di Claude Code globali (una per passo, solo admin): triage, coder,
+ * reviewer e la sessione interattiva avviata dagli admin.
+ */
+export const AI_ROUTINE_STEPS = ["triage", "coder", "reviewer", "interactive"] as const;
+export type AiRoutineStep = (typeof AI_ROUTINE_STEPS)[number];
+
+/** Configurazione di una routine globale (GET /settings/ai-routines, solo admin). Il token non esce mai. */
 export interface AiRoutineConfig {
+  step: AiRoutineStep;
   configured: boolean;
   routineId: string | null;
   lastFiredAt: string | null;
   lastError: string | null;
   lastSessionUrl: string | null;
-  /** Prompt da incollare nella routine. */
+  /** Prompt fisso e generico da incollare nella routine. */
   prompt: string;
 }
 
-/** Esito di un avvio della routine (POST /projects/:id/ai-routine/run). */
+/** Esito di un avvio della routine per un task (POST /tasks/:taskId/ai/dispatch). */
 export interface AiDispatchResult {
   fired: boolean;
-  taskIds: string[];
+  taskId: string;
+  /** Passo avviato (o che si sarebbe avviato), null se nessun passo e' in attesa. */
+  step: AiStep | null;
   sessionUrl: string | null;
+  /** Motivo se non e' partito nulla o in caso di errore. */
   reason: string | null;
 }
 
-/** Sessione interattiva di Claude Code avviata con la routine (POST /projects/:id/ai-routine/session). */
+/** Sessione interattiva di Claude Code avviata con la routine globale (POST /projects/:id/ai-routine/session). */
 export interface AiRoutineSessionResult {
   /** Link alla sessione su claude.ai; null se la risposta della routine non lo riporta. */
   sessionUrl: string | null;
 }
+
+/** Esito di una sessione AI del task (null finche' la sessione e' aperta). */
+export const AI_SESSION_OUTCOMES = ["completed", "rejected", "failed", "interactive"] as const;
+export type AiSessionOutcome = (typeof AI_SESSION_OUTCOMES)[number];
+
+/** Voce dello storico degli avvii di un task (`ai.sessions`, piu' recenti prima). */
+export interface AiSessionEntry {
+  step: AiRoutineStep;
+  sessionUrl: string | null;
+  firedAt: string;
+  outcome: AiSessionOutcome | null;
+  closedAt: string | null;
+}
+
+/** Massimo di sessioni restituite in `ai.sessions`. */
+export const AI_SESSIONS_LIMIT = 50;
+
+/** Branch che il coder AI deve usare per un task. */
+export function aiBranchName(taskId: string): string {
+  return `claude/${taskId}`;
+}
+
+/** URL di una pull request GitHub accettato da ai_complete_step / ai_fail. */
+export const GITHUB_PR_URL_PATTERN = /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/;
 
 /** Riepilogo di una sotto-task, presente solo nell'array `subtasks` del dettaglio (GET /tasks/:taskId). */
 export interface SubtaskSummary {
@@ -245,8 +278,12 @@ export interface TaskAi {
   rejectCount?: number;
   /** Percorso fermato (ai_fail o troppi rimandi): nessun passo in attesa finche' non si riprende. */
   failure?: { at: string; reason: string } | null;
-  /** Ultimo avvio automatico (routine Claude Code): passo, quando, link alla sessione. */
-  dispatch?: { step: AiStep | null; at: string; sessionUrl: string | null } | null;
+  /** Branch del lavoro del coder AI (`claude/<taskId>`), se registrato. */
+  branch?: string | null;
+  /** Pull request del task, se registrata. */
+  prUrl?: string | null;
+  /** Storico degli avvii delle routine sul task, piu' recenti prima (max AI_SESSIONS_LIMIT). */
+  sessions?: AiSessionEntry[];
 }
 
 /** Input di PUT /tasks/:taskId/ai (solo admin). */

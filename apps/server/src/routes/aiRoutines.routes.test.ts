@@ -1,0 +1,167 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
+import jwt from "@fastify/jwt";
+import { ZodError } from "zod";
+import { ApiErrorException, apiError, HTTP_STATUS_BY_ERROR_CODE } from "@my-planner/core";
+import { projectRoutes } from "./projects.js";
+import { taskRoutes } from "./tasks.js";
+import { settingsRoutes } from "./settings.js";
+import { createUser, getAuthUser } from "../services/userService.js";
+import { createProject, createTask, setTaskAi, updateProject } from "../services/taskService.js";
+import { setRoutineConfig } from "../services/aiRoutineService.js";
+import { setBackgroundRunner } from "../lib/email/provider.js";
+
+/**
+ * Route REST Node delle routine AI globali: /settings/ai-routines (solo
+ * admin), POST /tasks/:taskId/ai/dispatch (solo admin) e rimozione delle
+ * route di routine per progetto. L'app replica autenticazione ed error
+ * handler di src/index.ts; la routine e' simulata con fetch.
+ */
+
+const TOKEN = "sk-ant-oat01-test-token-0123456789";
+let app: FastifyInstance;
+let fires: { url: string; body: any }[] = [];
+let pending: Promise<unknown>[] = [];
+
+async function buildApp() {
+  const instance = Fastify();
+  instance.register(jwt, { secret: process.env.JWT_SECRET! });
+  instance.decorate("authenticate", async function (req: any, reply: any) {
+    try {
+      await req.jwtVerify();
+    } catch {
+      return reply.code(401).send(apiError("UNAUTHORIZED", "Token non valido o mancante"));
+    }
+    const authUser = await getAuthUser(req.user.sub);
+    if (!authUser) return reply.code(401).send(apiError("UNAUTHORIZED", "Utente non piu' valido"));
+    req.authUser = authUser;
+  });
+  instance.decorate("requireAdmin", async function (req: any, reply: any) {
+    if (req.authUser?.role !== "admin") {
+      return reply.code(403).send(apiError("FORBIDDEN", "Operazione riservata agli amministratori"));
+    }
+  });
+  instance.setErrorHandler((err, _req, reply) => {
+    if (err instanceof ApiErrorException) return reply.code(HTTP_STATUS_BY_ERROR_CODE[err.code]).send(err.toApiError());
+    if (err instanceof ZodError) return reply.code(400).send(apiError("VALIDATION_ERROR", "Input non valido"));
+    return reply.code(500).send(apiError("INTERNAL_ERROR", "Errore interno del server"));
+  });
+  instance.register(projectRoutes);
+  instance.register(taskRoutes);
+  instance.register(settingsRoutes);
+  await instance.ready();
+  return instance;
+}
+
+beforeEach(async () => {
+  fires = [];
+  pending = [];
+  setBackgroundRunner((task) => {
+    pending.push(task);
+  });
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    fires.push({ url, body: JSON.parse(String(init.body)) });
+    return Response.json({ type: "routine_fire", claude_code_session_url: `https://claude.ai/code/session_${fires.length}` });
+  });
+  app = await buildApp();
+});
+
+afterEach(async () => {
+  await Promise.all(pending);
+  vi.unstubAllGlobals();
+  await app.close();
+});
+
+async function setup() {
+  const project = await createProject("Clinica");
+  await updateProject(project.id, { repoUrl: "gyuco/clinica" });
+  const manager = await createUser({ email: "manager@example.com", password: "password-123", role: "manager", projectIds: [project.id] });
+  const admin = await createUser({ email: "admin@example.com", password: "password-123", role: "admin" });
+  const task = await createTask(project.id, { title: "Login rotto" });
+  await setTaskAi(task.id, { enabled: true, steps: ["triage"] }, admin.id);
+  await Promise.all(pending);
+  const tokenFor = (u: { id: string; email: string }) => app.jwt.sign({ sub: u.id, email: u.email });
+  return { project, task, managerToken: tokenFor(manager), adminToken: tokenFor(admin) };
+}
+
+function call(method: string, url: string, token: string, payload?: Record<string, unknown>) {
+  return app.inject({
+    method: method as any,
+    url,
+    headers: { authorization: `Bearer ${token}` },
+    ...(payload !== undefined ? { payload } : {}),
+  });
+}
+
+describe("REST Node /settings/ai-routines", () => {
+  it("solo admin: il manager riceve 403 su lettura, salvataggio e rimozione", async () => {
+    const { managerToken } = await setup();
+    for (const [method, url, body] of [
+      ["GET", "/settings/ai-routines", undefined],
+      ["PUT", "/settings/ai-routines/coder", { routineId: "trig_01ABCDEFGHJK", token: TOKEN }],
+      ["DELETE", "/settings/ai-routines/coder", undefined],
+    ] as const) {
+      const res = await call(method, url, managerToken, body);
+      expect(res.statusCode, `${method} ${url}`).toBe(403);
+    }
+  });
+
+  it("l'admin legge i 4 passi, salva con il Fire URL (token mai restituito) e rimuove", async () => {
+    const { adminToken } = await setup();
+    const list = await call("GET", "/settings/ai-routines", adminToken);
+    expect(list.statusCode).toBe(200);
+    expect(list.json().map((c: any) => c.step)).toEqual(["triage", "coder", "reviewer", "interactive"]);
+    expect(list.json()[0]).toMatchObject({ configured: false, prompt: expect.stringContaining("TRIAGE") });
+
+    const put = await call("PUT", "/settings/ai-routines/coder", adminToken, {
+      routineId: "https://api.anthropic.com/v1/claude_code/routines/trig_01ABCDEFGHJK/fire",
+      token: TOKEN,
+    });
+    expect(put.statusCode).toBe(200);
+    expect(put.json()).toMatchObject({ step: "coder", configured: true, routineId: "trig_01ABCDEFGHJK" });
+    expect(put.body).not.toContain(TOKEN);
+    expect((await call("GET", "/settings/ai-routines", adminToken)).body).not.toContain(TOKEN);
+
+    const bad = await call("PUT", "/settings/ai-routines/deploy", adminToken, { routineId: "trig_01ABCDEFGHJK", token: TOKEN });
+    expect(bad.statusCode).toBe(400);
+    const invalid = await call("PUT", "/settings/ai-routines/coder", adminToken, { routineId: "nope" });
+    expect(invalid.statusCode).toBe(400);
+
+    const del = await call("DELETE", "/settings/ai-routines/coder", adminToken);
+    expect(del.statusCode).toBe(200);
+    expect(del.json()).toMatchObject({ step: "coder", configured: false });
+  });
+});
+
+describe("REST Node POST /tasks/:taskId/ai/dispatch", () => {
+  it("solo admin; l'admin avvia il task anche con una sessione gia' aperta (force)", async () => {
+    const { task, managerToken, adminToken } = await setup();
+    await setRoutineConfig("triage", { routineId: "trig_01ABCDEFGHJK", token: TOKEN });
+
+    const denied = await call("POST", `/tasks/${task.id}/ai/dispatch`, managerToken);
+    expect(denied.statusCode).toBe(403);
+    expect(fires).toHaveLength(0);
+
+    for (let i = 1; i <= 2; i++) {
+      const res = await call("POST", `/tasks/${task.id}/ai/dispatch`, adminToken);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ fired: true, taskId: task.id, step: "triage", sessionUrl: `https://claude.ai/code/session_${i}` });
+    }
+    expect(fires).toHaveLength(2);
+  });
+});
+
+describe("REST Node: routine per progetto rimosse", () => {
+  it("GET/PUT/DELETE /projects/:id/ai-routine e POST /run non esistono piu' (404)", async () => {
+    const { project, adminToken } = await setup();
+    for (const [method, url] of [
+      ["GET", `/projects/${project.id}/ai-routine`],
+      ["PUT", `/projects/${project.id}/ai-routine`],
+      ["DELETE", `/projects/${project.id}/ai-routine`],
+      ["POST", `/projects/${project.id}/ai-routine/run`],
+    ] as const) {
+      const res = await call(method, url, adminToken, method === "PUT" ? { routineId: "trig_01ABCDEFGHJK", token: TOKEN } : undefined);
+      expect(res.statusCode, `${method} ${url}`).toBe(404);
+    }
+  });
+});

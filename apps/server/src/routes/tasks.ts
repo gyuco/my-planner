@@ -20,6 +20,7 @@ import { assertAdmin, assertProjectAccess, assertTaskAccess, listProjectAssignee
 import { userActor } from "../services/notificationService.js";
 import { getAiFeatures } from "../services/semanticService.js";
 import { getPretriageStatus, runPretriage } from "../services/pretriageService.js";
+import { dispatchTask } from "../services/aiRoutineService.js";
 import {
   taskFiltersQuerySchema,
   taskInputSchema,
@@ -67,6 +68,16 @@ export async function taskRoutes(app: FastifyInstance) {
     await assertTaskAccess(user, taskId);
     const body = taskAiInputSchema.parse(req.body ?? {});
     return setTaskAi(taskId, body, user.id, userActor(user));
+  });
+
+  // Avvio manuale della routine del passo in attesa (solo admin): riavvia
+  // anche con una sessione gia' aperta.
+  app.post("/tasks/:taskId/ai/dispatch", { onRequest: [app.authenticate] }, async (req) => {
+    const { taskId } = req.params as { taskId: string };
+    const user = (req as any).authUser;
+    assertAdmin(user);
+    await assertTaskAccess(user, taskId);
+    return dispatchTask(taskId, { force: true });
   });
 
   app.patch("/tasks/:taskId", { onRequest: [app.authenticate] }, async (req) => {

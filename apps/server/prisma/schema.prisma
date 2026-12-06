@@ -74,14 +74,6 @@ model Project {
   // Gruppo (solo visuale): nella sidebar i progetti con lo stesso nome di
   // gruppo stanno in un contenitore apribile/richiudibile. null = nessun gruppo.
   groupName String?
-  // Avvio automatico dei passi AI (routine di Claude Code con trigger API):
-  // id della routine (trig_...) e token del trigger, cifrato con secretBox.
-  // Il token in chiaro non esce mai dal server.
-  aiRoutineId             String?
-  aiRoutineTokenEncrypted String?
-  aiRoutineLastFiredAt    DateTime?
-  aiRoutineLastError      String?
-  aiRoutineLastSessionUrl String?
   createdAt DateTime @default(now())
 
   tasks    Task[]
@@ -182,11 +174,10 @@ model Task {
   aiRejectCount  Int       @default(0)
   aiFailedAt     DateTime?
   aiFailReason   String?
-  // Ultimo avvio automatico (routine) per il passo in attesa: evita di
-  // avviare piu' sessioni per lo stesso passo.
-  aiDispatchedStep String?
-  aiDispatchedAt   DateTime?
-  aiSessionUrl     String?
+  // Lavoro del coder AI: branch (sempre claude/<taskId>) e pull request,
+  // registrati con ai_complete_step / ai_fail e passati alle routine.
+  aiBranch String?
+  aiPrUrl  String?
 
   // Sotto-task: un solo livello di annidamento (una subtask non puo' a sua
   // volta avere subtasks, vedi validazione in taskService.ts). Nessun
@@ -203,6 +194,7 @@ model Task {
   attachments  Attachment[]
   blockedBy    TaskDependency[] @relation("BlockedTask")
   blocking     TaskDependency[] @relation("BlockerTask")
+  aiSessions   AiSession[]
 
   @@index([assigneeId])
   @@index([ownerId])
@@ -210,6 +202,36 @@ model Task {
   @@index([projectId, status, position])
   @@index([parentId])
   @@index([status, updatedAt])
+}
+
+// Routine di Claude Code globali, una per passo (triage | coder | reviewer |
+// interactive): id della routine (trig_...) e token del trigger API, cifrato
+// con secretBox. Il token in chiaro non esce mai dal server.
+model AiRoutine {
+  step           String    @id
+  routineId      String
+  tokenEncrypted String
+  lastFiredAt    DateTime?
+  lastError      String?
+  lastSessionUrl String?
+  updatedAt      DateTime  @updatedAt
+}
+
+// Storico degli avvii delle routine su un task: una riga per avvio (passo,
+// link alla sessione), chiusa da ai_complete_step / ai_reject / ai_fail con
+// l'esito. Le sessioni interattive nascono gia' chiuse (outcome interactive).
+model AiSession {
+  id         String    @id @default(cuid())
+  taskId     String
+  task       Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  projectId  String
+  step       String // triage | coder | reviewer | interactive
+  sessionUrl String?
+  firedAt    DateTime  @default(now())
+  outcome    String? // completed | rejected | failed | interactive (null = aperta)
+  closedAt   DateTime?
+
+  @@index([taskId])
 }
 
 model TaskDependency {

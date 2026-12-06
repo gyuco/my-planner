@@ -4,7 +4,10 @@ import {
   AI_STEP_STATUS,
   AI_STEP_TARGET,
   ApiErrorException,
+  GITHUB_PR_URL_PATTERN,
+  aiBranchName,
   normalizeAiSteps,
+  type AiSessionOutcome,
   type AiStep,
   type TaskPriority,
 } from "@my-planner/core";
@@ -61,7 +64,7 @@ function cleanText(value: string, field: string): string {
 }
 
 /** Destinatario della notifica di fallimento: l'admin che segue l'AI, se vuole avvisi e non e' l'autore. */
-function watcherRecipient(task: AiTaskRow, actor: Actor): string | null {
+function watcherRecipient(task: { aiWatcherId: string | null; aiNotify: string }, actor: Actor): string | null {
   if (!task.aiWatcherId || task.aiNotify === "none") return null;
   if (actor.type === "user" && actor.id === task.aiWatcherId) return null;
   return task.aiWatcherId;
@@ -81,6 +84,10 @@ export interface AiQueueItem {
   rejectCount: number;
   /** Nota dell'admin per l'agente (da seguire in tutti i passi), null se assente. */
   note: string | null;
+  /** Branch del lavoro del coder (claude/<taskId>), se registrato. */
+  branch: string | null;
+  /** Pull request del task, se registrata. */
+  prUrl: string | null;
 }
 
 /**
@@ -122,6 +129,8 @@ export async function listAiQueue(projectIds: string[] | undefined, step?: AiSte
       type: task.type,
       rejectCount: task.aiRejectCount,
       note: task.aiNote ?? null,
+      branch: task.aiBranch ?? null,
+      prUrl: task.aiPrUrl ?? null,
     }));
 }
 
@@ -171,18 +180,64 @@ function currentStep(task: AiTaskRow): AiStep {
   return step;
 }
 
-/** Chiude il passo con successo: commento col riepilogo e spostamento alla colonna successiva. */
-export async function completeAiStep(taskId: string, summary: string, actor: Actor) {
+/** Branch e PR del lavoro del coder, passati da ai_complete_step / ai_fail. */
+export interface AiWorkRefs {
+  branch?: string | null;
+  prUrl?: string | null;
+}
+
+function validBranch(taskId: string, branch: string | null | undefined): string | null {
+  const value = branch?.trim();
+  return value && value === aiBranchName(taskId) ? value : null;
+}
+
+function validPrUrl(prUrl: string | null | undefined): string | null {
+  const value = prUrl?.trim();
+  return value && GITHUB_PR_URL_PATTERN.test(value) ? value : null;
+}
+
+/** Chiude l'ultima sessione aperta del task (storico degli avvii delle routine) con l'esito. */
+export async function closeOpenAiSession(taskId: string, outcome: AiSessionOutcome) {
+  const open = await prisma.aiSession.findFirst({
+    where: { taskId, outcome: null },
+    orderBy: [{ firedAt: "desc" }, { id: "desc" }],
+    select: { id: true },
+  });
+  if (open) await prisma.aiSession.update({ where: { id: open.id }, data: { outcome, closedAt: new Date() } });
+}
+
+/**
+ * Chiude il passo con successo: commento col riepilogo e spostamento alla
+ * colonna successiva. Il coder deve passare branch (`claude/<taskId>`) e
+ * prUrl (PR GitHub), salvati sul task; negli altri passi sono ignorati.
+ */
+export async function completeAiStep(taskId: string, summary: string, actor: Actor, refs: AiWorkRefs = {}) {
   const task = await loadTask(taskId);
   assertAiEnabled(task);
   const step = currentStep(task);
   const text = cleanText(summary, "summary");
+  const work: { aiBranch?: string; aiPrUrl?: string } = {};
+  if (step === "coder") {
+    const branch = validBranch(taskId, refs.branch);
+    if (!branch) {
+      throw new ApiErrorException("VALIDATION_ERROR", `Il coder deve chiudere con branch "${aiBranchName(taskId)}"`);
+    }
+    const prUrl = validPrUrl(refs.prUrl);
+    if (!prUrl) {
+      throw new ApiErrorException(
+        "VALIDATION_ERROR",
+        "Il coder deve chiudere con prUrl della pull request (https://github.com/<owner>/<repo>/pull/<numero>)",
+      );
+    }
+    Object.assign(work, { aiBranch: branch, aiPrUrl: prUrl });
+  }
 
   await addComment(taskId, `**🤖 ${STEP_LABEL[step]} completato**\n\n${text}`, actor);
   await prisma.task.update({
     where: { id: taskId },
-    data: { aiRunStep: null, aiRunStartedAt: null, ...(step === "reviewer" ? { aiRejectCount: 0 } : {}) },
+    data: { aiRunStep: null, aiRunStartedAt: null, ...work, ...(step === "reviewer" ? { aiRejectCount: 0 } : {}) },
   });
+  await closeOpenAiSession(taskId, "completed");
   await moveTask(taskId, AI_STEP_TARGET[step], undefined, actor);
   return getTask(taskId);
 }
@@ -202,26 +257,47 @@ export async function rejectAiStep(taskId: string, reason: string, actor: Actor)
     where: { id: taskId },
     data: { aiRunStep: null, aiRunStartedAt: null, aiRejectCount: count },
   });
-  await moveTask(taskId, "todo", undefined, actor);
-
+  await closeOpenAiSession(taskId, "rejected");
+  // Il percorso si ferma prima dello spostamento: lo spostamento avvia il
+  // passo della nuova colonna, che non deve partire su un task fermato.
   if (stop) {
-    await markFailed(task, "reviewer", `Rimandato ${count} volte dal reviewer. Ultimo motivo: ${text}`, actor);
+    await markAiStepFailed(task, "reviewer", `Rimandato ${count} volte dal reviewer. Ultimo motivo: ${text}`, actor);
   }
+  await moveTask(taskId, "todo", undefined, actor);
   return getTask(taskId);
 }
 
-/** Il passo non si puo' completare: il task resta dov'e', il percorso si ferma e l'admin viene avvisato. */
-export async function failAiStep(taskId: string, reason: string, actor: Actor) {
+/**
+ * Il passo non si puo' completare: il task resta dov'e', il percorso si ferma
+ * e l'admin viene avvisato. branch e prUrl facoltativi (lavoro incompleto del
+ * coder): salvati solo se validi.
+ */
+export async function failAiStep(taskId: string, reason: string, actor: Actor, refs: AiWorkRefs = {}) {
   const task = await loadTask(taskId);
   assertAiEnabled(task);
   const step = ((task.aiRunStep as AiStep | null) ?? stepForStatus(task)) || null;
   const text = cleanText(reason, "reason");
+  const branch = validBranch(taskId, refs.branch);
+  const prUrl = validPrUrl(refs.prUrl);
+  if (branch || prUrl) {
+    await prisma.task.update({
+      where: { id: taskId },
+      data: { ...(branch ? { aiBranch: branch } : {}), ...(prUrl ? { aiPrUrl: prUrl } : {}) },
+    });
+  }
   await addComment(taskId, `**🤖 ${step ? STEP_LABEL[step] : "AI"}: passo non completato**\n\n${text}`, actor);
-  await markFailed(task, step, text, actor);
+  await markAiStepFailed(task, step, text, actor);
+  await closeOpenAiSession(taskId, "failed");
   return getTask(taskId);
 }
 
-async function markFailed(task: AiTaskRow, step: AiStep | null, reason: string, actor: Actor) {
+/** Ferma il percorso AI del task (fallimento del passo) e avvisa chi segue l'AI. */
+export async function markAiStepFailed(
+  task: { id: string; projectId: string; title: string; parentId: string | null; aiWatcherId: string | null; aiNotify: string },
+  step: AiStep | null,
+  reason: string,
+  actor: Actor,
+) {
   await prisma.task.update({
     where: { id: task.id },
     data: { aiFailedAt: new Date(), aiFailReason: reason.slice(0, 2000), aiRunStep: null, aiRunStartedAt: null },
