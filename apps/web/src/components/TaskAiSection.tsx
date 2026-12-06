@@ -6,6 +6,7 @@ import { useI18n } from "../i18n";
 import { useToast } from "../lib/toast";
 import { Link } from "react-router-dom";
 import { ClaudeSessionModal } from "./ClaudeSessionModal";
+import { AiSessionLink } from "./AiSessionLink";
 
 interface TaskAiSectionProps {
   task: Task;
@@ -24,7 +25,7 @@ interface TaskAiSectionProps {
  * e solo se la gestione AI e' attiva.
  */
 export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hideTitle = false, onSaved }: TaskAiSectionProps) {
-  const { t, formatDateTime } = useI18n();
+  const { t } = useI18n();
   const toast = useToast();
   const ai = task.ai;
   const [enabled, setEnabled] = useState(ai?.enabled ?? false);
@@ -82,6 +83,7 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
         </p>
         {!failure && !runningText && <p className="ai-pending">{pendingText}</p>}
         {runState}
+        <AiSessionLink ai={ai} />
         {ai.note && (
           <div className="ai-note-readonly">
             <span className="field-label">{t.taskAi.noteLabel}</span>
@@ -234,14 +236,7 @@ export function TaskAiSection({ task, isAdmin, claudeSessionProjectId = null, hi
         </p>
       )}
       {ai?.enabled && runState}
-      {ai?.enabled && ai.dispatch?.sessionUrl && (
-        <p className="ai-hint">
-          🤖 {t.taskAi.session}:{" "}
-          <a href={ai.dispatch.sessionUrl} target="_blank" rel="noreferrer">
-            {t.taskAi.sessionAt.replace("{date}", formatDateTime(ai.dispatch.at))}
-          </a>
-        </p>
-      )}
+      {ai?.enabled && <AiSessionLink ai={ai} />}
       {failure && (
         <button type="button" onClick={handleResume} disabled={saving}>
           {t.taskAi.resume}

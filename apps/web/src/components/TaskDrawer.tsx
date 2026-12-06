@@ -36,6 +36,7 @@ import { previewKind } from "../lib/attachmentPreview";
 import { TaskTypePicker } from "./TaskTypePicker";
 import { AssigneeSelect } from "./AssigneeSelect";
 import { TaskAiSection } from "./TaskAiSection";
+import { AiSessionLink } from "./AiSessionLink";
 import { TaskAiModal } from "./TaskAiModal";
 
 const PRIORITIES: TaskPriority[] = ["low", "medium", "high", "urgent"];
@@ -597,6 +598,7 @@ export function TaskDrawer({
                       </span>
                     )}
                   </span>
+                  {task.ai?.enabled && <AiSessionLink ai={task.ai} />}
                 </div>
                 <button type="button" className="ai-manage-button" onClick={() => setAiModalOpen(true)}>
                   <SparkleIcon /> {t.taskAi.manage}
