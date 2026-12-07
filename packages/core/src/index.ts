@@ -950,6 +950,7 @@ export type ErrorCode =
   | "PRETRIAGE_PROVIDER_ERROR"
   | "AI_UNAVAILABLE"
   | "AI_PROVIDER_ERROR"
+  | "RATE_LIMITED"
   | "INTERNAL_ERROR";
 
 export interface ApiError {
@@ -1002,6 +1003,7 @@ export const HTTP_STATUS_BY_ERROR_CODE: Record<ErrorCode, number> = {
   PRETRIAGE_PROVIDER_ERROR: 502,
   AI_UNAVAILABLE: 503,
   AI_PROVIDER_ERROR: 502,
+  RATE_LIMITED: 429,
   INTERNAL_ERROR: 500,
 };
 

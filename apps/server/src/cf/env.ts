@@ -17,6 +17,14 @@ export interface CfEnv {
   // senza binding le funzioni AI spariscono dalla UI.
   AI?: AiBinding;
   VECTORIZE?: VectorIndexBinding;
+  // Rate Limiting binding sui POST che verificano credenziali (/auth/login,
+  // /authorize, /global/authorize), vedi src/cf/rateLimit.ts. Opzionale:
+  // senza binding nessun limite.
+  AUTH_RATE_LIMITER?: { limit(opts: { key: string }): Promise<{ success: boolean }> };
+  // Turnstile (src/cf/turnstile.ts): attivo solo se entrambe sono valorizzate.
+  // TURNSTILE_SITE_KEY e' pubblica ([vars]), TURNSTILE_SECRET_KEY e' un secret.
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
   JWT_SECRET: string;
   BOOTSTRAP_EMAIL?: string;
   BOOTSTRAP_PASSWORD?: string;

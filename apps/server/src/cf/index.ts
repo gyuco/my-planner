@@ -103,7 +103,7 @@ export default {
       await prepareRequest(env);
 
       // OAuth per i custom connector di Claude (src/cf/oauth.ts).
-      const oauth = await handleOAuthRequest(request);
+      const oauth = await handleOAuthRequest(request, env);
       if (oauth) return oauth;
 
       const url = new URL(request.url);
