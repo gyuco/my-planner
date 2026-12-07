@@ -45,7 +45,8 @@ function login(app: ReturnType<typeof buildRestApp>, env: object, body: unknown,
 afterEach(() => {
   spies.loginUser.mockClear();
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  // Non restoreAllMocks: azzererebbe l'implementazione delle spy dei vi.mock.
+  vi.mocked(console.warn).mockRestore?.();
 });
 
 describe("POST /auth/login rate limit", () => {

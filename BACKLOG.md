@@ -338,7 +338,7 @@ Messa in produzione: l'indice Vectorize lo crea la CI prima del deploy (il token
 Segnalato da `reviewer`, non bloccante per la v1, da rivedere in un secondo momento:
 - `remove_dependency` (MCP) verifica lo scoping progetto solo su `taskId`, non su `blockedByTaskId` (non sfruttabile in pratica, ma incoerente per difesa in profondità)
 - Gestione token MCP (`routes/projects.ts`) accede a Prisma direttamente invece che tramite un service dedicato, diversamente dal resto del dominio
-- Nessun rate limiting su `/auth/login` (accettabile per utente singolo locale)
+- ~~Nessun rate limiting su `/auth/login`~~ Risolto sul Worker Cloudflare: binding `AUTH_RATE_LIMITER` (10 tentativi/60 s per IP) su `POST /auth/login`, `/authorize` e `/global/authorize`, piu' Turnstile facoltativo. Lo stack Node/Fastify locale resta senza limite.
 - Magic-byte check sugli allegati è minimale (non rileva script testuali/macro Office/eseguibili in zip)
 
 ## Debito tecnico noto (da review frontend F1-F12)

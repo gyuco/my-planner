@@ -63,6 +63,7 @@ Questo garantisce che un agente AI possa leggere `code`/`message` in modo determ
 | `VOICE_PROVIDER_ERROR` | 502 | Gemini ha rifiutato la richiesta o non è raggiungibile (`POST /voice/session`, `POST /settings/voice/test`) |
 | `PRETRIAGE_UNAVAILABLE` | 503 | Pre-triage non attivo, senza chiave o chiave non decifrabile (`POST /tasks/:taskId/pretriage`) |
 | `PRETRIAGE_QUOTA` | 429 | Quota gratuita di Gemini esaurita (HTTP 429 / `RESOURCE_EXHAUSTED`) |
+| `RATE_LIMITED` | 429 | Troppi tentativi di accesso dallo stesso IP (`POST /auth/login` sul Worker, header `Retry-After`) |
 | `AI_UNAVAILABLE` | 503 | Funzione Workers AI non disponibile (server Node/Docker o Worker senza binding `AI`/`VECTORIZE`) |
 | `AI_PROVIDER_ERROR` | 502 | Workers AI o Vectorize hanno rifiutato la richiesta (es. quota gratuita giornaliera di neuroni esaurita) |
 | `PRETRIAGE_PROVIDER_ERROR` | 502 | Gemini ha rifiutato la richiesta, non ha risposto entro 30 s o ha restituito una risposta non valida (`POST /tasks/:taskId/pretriage`, `POST /settings/voice/pretriage-test`) |
@@ -98,15 +99,22 @@ Path sconosciuti o progetti non accessibili/archiviati → redirect al primo pro
 
 ### REST — JWT
 - Header: `Authorization: Bearer <jwt>`
-- Tutte le route tranne `POST /auth/login` richiedono JWT valido (`app.authenticate` su Fastify, middleware Hono sul Worker).
+- Tutte le route tranne `POST /auth/login` e `GET /auth/login-config` richiedono JWT valido (`app.authenticate` su Fastify, middleware Hono sul Worker).
 - Claim: `{ sub: userId, email }`. Scadenza 30gg. Ruolo e progetti associati **non** sono nel JWT: vengono riletti dal DB ad ogni richiesta, così un cambio di ruolo/assegnazioni è immediato.
 - Ruoli: `admin` (accesso a tutti i progetti, gestione utenti e impostazioni globali) e `manager` (accesso solo ai progetti in `UserProject`). Il primo utente creato al bootstrap è sempre `admin`.
 - Errore: token mancante/non valido/scaduto → `401 { error: { code: "UNAUTHORIZED", message: "..." } }`; accesso a una risorsa di un progetto non assegnato → `403 FORBIDDEN`.
 
 `POST /auth/login`
-- Body: `{ "email": string, "password": string }`
+- Body: `{ "email": string, "password": string, "turnstileToken"?: string }`
 - 200: `{ "token": "<jwt>", "user": { "id", "email", "firstName", "lastName", "role": "admin"|"manager", "projectIds": [] } }`
 - 401 `UNAUTHORIZED` con credenziali non valide.
+- Solo Worker Cloudflare: ordine dei controlli rate limit → Turnstile → credenziali.
+  - 429 `RATE_LIMITED` (header `Retry-After: 60`) oltre 10 tentativi al minuto per IP (binding `AUTH_RATE_LIMITER`, chiave `login:<ip>`); le credenziali non vengono verificate. Senza binding o se il binding va in errore la richiesta passa.
+  - Con Turnstile configurato (`TURNSTILE_SITE_KEY` e `TURNSTILE_SECRET_KEY`): `turnstileToken` obbligatorio; token mancante o rifiutato da siteverify (anche per errore di rete) → 400 `VALIDATION_ERROR` "Verifica anti-bot non superata, riprova". Senza Turnstile il campo e' ignorato.
+
+`GET /auth/login-config`
+- Auth: nessuna (solo Worker Cloudflare; nello stack Node non esiste e la UI lo tratta come Turnstile disattivo)
+- 200: `{ "turnstileSiteKey": string | null }` — site key pubblica del widget Turnstile, `null` se Turnstile non e' configurato. `Cache-Control: no-store`.
 
 `GET /auth/me`
 - Auth: JWT
@@ -194,6 +202,7 @@ Path sconosciuti o progetti non accessibili/archiviati → redirect al primo pro
 ### MCP globale — token utente (login web)
 - Endpoint: `POST /mcp/global` (Worker e `mcp/http.ts` Node). Un solo connector per **tutti i progetti visibili all'utente**: admin tutti, manager solo quelli in `UserProject`. Ruolo e progetti sono riletti a **ogni chiamata** (togliere un progetto dalla UI vale subito).
 - Il token (`mpu_` + 64 hex, solo l'hash SHA-256 in `UserMcpToken.tokenHash`) si ottiene **solo** dal flusso OAuth del connector: `GET /authorize` con `resource=<origin>/mcp/global` (RFC 8707) o `mode=user` mostra il login email/password di My Planner; dopo PKCE, `POST /token` emette un token nuovo. Non esiste un endpoint REST per crearlo: il permesso passa sempre dal link web. Metadata risorsa: `/.well-known/oauth-protected-resource/mcp/global`; il `401` di `/mcp/global` ha `WWW-Authenticate: Bearer resource_metadata=...` che punta lì. La risorsa globale dichiara un **authorization server distinto**, issuer `<origin>/global` (metadata in `/.well-known/oauth-authorization-server/global` e varianti, endpoint `/global/authorize`, `/global/token`, `/global/register`, sempre con login utente): con lo stesso issuer dei token di progetto claude.ai riusava il token del connector di progetto. `/global/token` emette solo token utente.
+- Protezione del POST di `/authorize` e `/global/authorize` (entrambe le modalita', solo Worker): rate limit 10 al minuto per IP (chiave `authorize:<ip>`) → 429 con la pagina e il messaggio "Troppi tentativi, riprova tra un minuto." (header `Retry-After: 60`), senza verificare credenziali o token. Con Turnstile configurato la pagina include il widget (CSP con `script-src`/`frame-src https://challenges.cloudflare.com`) e il POST verifica `cf-turnstile-response`; se rifiutato la pagina torna con errore e status 400. Il GET della pagina, `/token`, `/register` e i metadata non sono limitati.
 - stdio: `MCP_USER_TOKEN` da env (alternativo a `MCP_PROJECT_TOKEN`).
 - Gestione dal profilo (JWT): `GET /auth/me/mcp-tokens` → `[{ id, label, createdAt, lastUsedAt, revokedAt }]`; `DELETE /auth/me/mcp-tokens/:tokenId` → token revocato (404 se non e' dell'utente). Eliminare l'utente elimina i suoi token.
 - Tool: gli stessi di §7, ma i tool a livello progetto (`list_tasks`, `create_task`, `get_board`, `list_statuses`, `list_assignees`) richiedono `projectId`; quelli che partono da `taskId`/`attachmentId` ricavano il progetto dal task. Accesso negato → `FORBIDDEN`. In piu': `list_projects { includeArchived? }` e `get_aggregated_board { projectIds?, priority?, tag?, search?, assigneeId?, ownerId? }` (limitata ai progetti accessibili).

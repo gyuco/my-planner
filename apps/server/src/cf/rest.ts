@@ -6,6 +6,8 @@ import type { CfEnv } from "./env.js";
 import { errorToResponse } from "./errors.js";
 import { verifyAccessToken } from "./jwt.js";
 import { loginUser, bootstrapUserOnWorker } from "./authService.js";
+import { AUTH_RATE_LIMIT_RETRY_AFTER, checkAuthRateLimit, clientIp } from "./rateLimit.js";
+import { isTurnstileEnabled, turnstileSiteKey, verifyTurnstile } from "./turnstile.js";
 import {
   assertAdmin,
   assertAttachmentAccess,
@@ -163,9 +165,27 @@ export function buildRestApp() {
   app.get("/health", (c) => c.json({ status: "ok" }));
 
   // --- Auth ----------------------------------------------------------------
+  // Ordine dei controlli: rate limit -> Turnstile (se configurato) -> credenziali.
   app.post("/auth/login", async (c) => {
+    if (!(await checkAuthRateLimit(c.env, c.req.raw, "login"))) {
+      c.header("Retry-After", AUTH_RATE_LIMIT_RETRY_AFTER);
+      throw new ApiErrorException("RATE_LIMITED", "Troppi tentativi di accesso, riprova tra un minuto");
+    }
     const body = await c.req.json().catch(() => ({}));
+    if (isTurnstileEnabled(c.env)) {
+      const raw = (body as { turnstileToken?: unknown } | null)?.turnstileToken;
+      const token = typeof raw === "string" ? raw : null;
+      if (!(await verifyTurnstile(c.env, token, clientIp(c.req.raw)))) {
+        throw new ApiErrorException("VALIDATION_ERROR", "Verifica anti-bot non superata, riprova");
+      }
+    }
     return c.json(await loginUser(c.env, body));
+  });
+
+  // Configurazione pubblica della pagina di login (site key Turnstile o null).
+  app.get("/auth/login-config", (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({ turnstileSiteKey: turnstileSiteKey(c.env) });
   });
 
   const auth = async (c: Context<AppEnv>): Promise<Response | void> => {

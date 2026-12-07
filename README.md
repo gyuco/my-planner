@@ -94,6 +94,19 @@ npm run --workspace apps/server d1:migrate:local
 npm run --workspace apps/server cf:dev
 ```
 
+Protezione dei login (`POST /auth/login`, `/authorize`, `/global/authorize`):
+- **Rate limit**: il binding `AUTH_RATE_LIMITER` in `apps/server/wrangler.toml`
+  (10 tentativi ogni 60 s per IP) e' attivo dal deploy, senza configurazione.
+  Oltre il limite il login risponde 429 `RATE_LIMITED`.
+- **Turnstile** (facoltativo, captcha invisibile): resta spento finche' non sono
+  impostate entrambe le chiavi.
+  1. Dashboard Cloudflare → Turnstile → Add widget, con hostname il dominio
+     `*.workers.dev` del Worker (pagina OAuth `/authorize`) e il dominio Pages
+     (es. `my-planner-web.pages.dev`).
+  2. In `apps/server/wrangler.toml`, `[vars]`: scommenta `TURNSTILE_SITE_KEY = "<site key>"`.
+  3. `npx --workspace apps/server wrangler secret put TURNSTILE_SECRET_KEY`, poi rideploy del Worker.
+  La SPA legge la site key da `GET /api/auth/login-config`, quindi non serve rifare la build Pages.
+
 Binding Pages → Worker: `apps/web/wrangler.toml` dichiara `[[services]] binding = "API"
 service = "my-planner"` (deve combaciare col nome del Worker). Se il deploy non lo
 applica, impostalo da dashboard: Pages → progetto → Settings → Functions → Service

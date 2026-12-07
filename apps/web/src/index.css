@@ -273,6 +273,11 @@ button:disabled { opacity: 0.55; cursor: default; transform: none; }
 
 .login-form button:hover:not(:disabled) { background: var(--accent-600); }
 
+.login-turnstile {
+  display: flex;
+  justify-content: center;
+}
+
 .login-error {
   margin: 0;
   padding: 0.6rem 0.8rem;

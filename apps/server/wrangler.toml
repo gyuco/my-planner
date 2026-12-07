@@ -54,6 +54,18 @@ binding = "AI"
 binding = "VECTORIZE"
 index_name = "my-planner-tasks"
 
+# ---- Rate Limiting: tentativi di accesso --------------------------------------
+# Limita i POST che verificano credenziali (/auth/login della SPA, /authorize e
+# /global/authorize della pagina OAuth) a 10 ogni 60 s per IP ed endpoint
+# (chiavi "login:<ip>" e "authorize:<ip>", vedi src/cf/rateLimit.ts). Wrangler
+# 3 lo dichiara come unsafe binding; namespace_id e' un intero scelto da noi,
+# unico nell'account. period ammette solo 10 o 60.
+[[unsafe.bindings]]
+name = "AUTH_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1001"
+simple = { limit = 10, period = 60 }
+
 # ---- Var statiche ------------------------------------------------------------
 # JWT_SECRET, BOOTSTRAP_EMAIL, BOOTSTRAP_PASSWORD, GMAIL_USER,
 # GMAIL_APP_PASSWORD (e opzionale SETTINGS_ENCRYPTION_KEY) vanno impostate come secrets (`wrangler secret put`)
@@ -61,6 +73,10 @@ index_name = "my-planner-tasks"
 [vars]
 MCP_HTTP_BASE_URL = "https://my-planner.giuseppe-concas.workers.dev"
 STANDUP_RECIPIENT = "giuconcas@gmail.com"
+# Turnstile (captcha invisibile su login e pagina OAuth): attivo solo con
+# entrambe le chiavi. Crea il widget in dashboard (Turnstile), poi scommenta la
+# site key e imposta il secret: `npx wrangler secret put TURNSTILE_SECRET_KEY`.
+# TURNSTILE_SITE_KEY = "0x4AAAAAAA..."
 
 # ---- Cron Trigger: standup giornaliero su tutti i progetti ------------------
 # 06:00 UTC = 08:00 Italia in ora legale (CEST, mar-ott); in ora solare (CET,

@@ -2,6 +2,9 @@ import bcrypt from "bcryptjs";
 import { issueUserMcpToken, resolveProjectFromToken } from "../mcp/auth.js";
 import { decryptSecret, encryptSecret } from "../lib/secretBox.js";
 import { prisma } from "../lib/prisma.js";
+import type { CfEnv } from "./env.js";
+import { AUTH_RATE_LIMIT_RETRY_AFTER, checkAuthRateLimit, clientIp } from "./rateLimit.js";
+import { TURNSTILE_ORIGIN, TURNSTILE_SCRIPT_URL, turnstileSiteKey, verifyTurnstile } from "./turnstile.js";
 
 /**
  * OAuth 2.1 minimo per i custom connector di Claude (claude.ai / Desktop /
@@ -92,16 +95,19 @@ function escapeHtml(s: string): string {
  * `form-action` anche ai redirect dopo il submit: con solo 'self' il 302 verso
  * claude.ai viene bloccato e il pulsante "Autorizza" sembra non fare nulla.
  */
-function html(body: string, status = 200, formActionOrigin?: string): Response {
+function html(body: string, status = 200, formActionOrigin?: string, turnstile = false, extraHeaders: Record<string, string> = {}): Response {
   const formAction = formActionOrigin ? `'self' ${formActionOrigin}` : "'self'";
+  // Con Turnstile attivo la pagina carica lo script del widget e il suo iframe.
+  const turnstileSrc = turnstile ? `; script-src ${TURNSTILE_ORIGIN}; frame-src ${TURNSTILE_ORIGIN}` : "";
   return new Response(body, {
     status,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Frame-Options": "DENY",
-      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; form-action ${formAction}; frame-ancestors 'none'`,
+      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'${turnstileSrc}; form-action ${formAction}; frame-ancestors 'none'`,
       "Referrer-Policy": "no-referrer",
+      ...extraHeaders,
     },
   });
 }
@@ -173,7 +179,18 @@ button{margin-top:16px;width:100%;padding:10px;border:0;border-radius:8px;backgr
 .switch{display:block;margin-top:16px;font-size:13px;color:var(--muted);text-align:center}
 .switch a{color:inherit}`;
 
-function renderAuthorizePage(p: AuthParams, error?: string, globalAs = false): Response {
+const RATE_LIMITED_MESSAGE = "Troppi tentativi, riprova tra un minuto.";
+const TURNSTILE_FAILED_MESSAGE = "Verifica anti-bot non superata, riprova.";
+
+interface RenderOptions {
+  /** Site key Turnstile se attivo: aggiunge widget, script e CSP. */
+  turnstileSiteKey?: string | null;
+  /** Status HTTP (default: 400 con errore, 200 senza). */
+  status?: number;
+  headers?: Record<string, string>;
+}
+
+function renderAuthorizePage(p: AuthParams, error?: string, globalAs = false, opts: RenderOptions = {}): Response {
   const mode: AuthMode = globalAs || p.mode === "user" ? "user" : "project";
   const action = globalAs ? `${GLOBAL_AS_PATH}/authorize` : "/authorize";
   const hidden = AUTH_FIELDS.filter((k) => k !== "mode")
@@ -181,6 +198,9 @@ function renderAuthorizePage(p: AuthParams, error?: string, globalAs = false): R
     .join("") + `<input type="hidden" name="mode" value="${mode}">`;
   const errAttrs = error ? ' aria-invalid="true" aria-describedby="err"' : "";
   const errBlock = error ? `<p class="err" id="err" role="alert">${escapeHtml(error)}</p>` : "";
+  const siteKey = opts.turnstileSiteKey ?? null;
+  const widget = siteKey ? `\n<div class="cf-turnstile" data-sitekey="${escapeHtml(siteKey)}" style="margin-top:16px"></div>` : "";
+  const script = siteKey ? `\n<script src="${TURNSTILE_SCRIPT_URL}" async defer></script>` : "";
 
   // Link per cambiare modalita' (es. client che non invia `resource`): stessa
   // GET /authorize con gli stessi parametri e l'altra modalita'.
@@ -199,7 +219,7 @@ function renderAuthorizePage(p: AuthParams, error?: string, globalAs = false): R
 <label for="email">Email</label>
 <input id="email" name="email" type="email" autocomplete="username" required autofocus aria-required="true"${errAttrs}>
 <label for="password">Password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required aria-required="true"${errAttrs}>
+<input id="password" name="password" type="password" autocomplete="current-password" required aria-required="true"${errAttrs}>${widget}
 ${errBlock}
 <button type="submit">Accedi e autorizza</button>
 </form>`
@@ -207,7 +227,7 @@ ${errBlock}
 <p>Incolla il token MCP del progetto. Lo trovi nelle impostazioni del progetto in My Planner.</p>
 <form method="post" action="${action}">${hidden}
 <label for="token">Token MCP</label>
-<input id="token" name="token" type="password" autocomplete="off" required autofocus aria-required="true"${errAttrs}>
+<input id="token" name="token" type="password" autocomplete="off" required autofocus aria-required="true"${errAttrs}>${widget}
 ${errBlock}
 <button type="submit">Autorizza</button>
 </form>`;
@@ -215,10 +235,10 @@ ${errBlock}
   return html(`<!doctype html>
 <html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Collega My Planner</title>
-<style>${PAGE_STYLE}</style></head><body><main>
+<style>${PAGE_STYLE}</style>${script}</head><body><main>
 ${body}
 ${globalAs ? "" : `<span class="switch"><a href="/authorize?${escapeHtml(switchQuery.toString())}">${switchLabel}</a></span>`}
-</main></body></html>`, error ? 400 : 200, new URL(p.redirect_uri).origin);
+</main></body></html>`, opts.status ?? (error ? 400 : 200), new URL(p.redirect_uri).origin, Boolean(siteKey), opts.headers);
 }
 
 interface CodePayload {
@@ -249,14 +269,15 @@ function connectorLabel(redirectUri: string): string {
   }
 }
 
-async function handleAuthorize(request: Request, globalAs = false): Promise<Response> {
+async function handleAuthorize(request: Request, globalAs = false, env?: CfEnv): Promise<Response> {
+  const siteKey = turnstileSiteKey(env);
   if (request.method === "GET") {
     const q = new URL(request.url).searchParams;
     const p = readAuthParams((k) => q.get(k));
     if (globalAs) p.mode = "user";
     const invalid = validateAuthParams(p, q.get("response_type"));
     if (invalid) return html(`<!doctype html><meta charset="utf-8"><title>Errore</title><p>Richiesta non valida: ${escapeHtml(invalid)}</p>`, 400);
-    return renderAuthorizePage(p, undefined, globalAs);
+    return renderAuthorizePage(p, undefined, globalAs, { turnstileSiteKey: siteKey });
   }
 
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "GET, POST" } });
@@ -267,18 +288,33 @@ async function handleAuthorize(request: Request, globalAs = false): Promise<Resp
   const invalid = validateAuthParams(p, null);
   if (invalid) return html(`<!doctype html><meta charset="utf-8"><title>Errore</title><p>Richiesta non valida: ${escapeHtml(invalid)}</p>`, 400);
 
+  // Ordine dei controlli: rate limit -> Turnstile (se configurato) -> credenziali/token.
+  if (!(await checkAuthRateLimit(env, request, "authorize"))) {
+    return renderAuthorizePage(p, RATE_LIMITED_MESSAGE, globalAs, {
+      turnstileSiteKey: siteKey,
+      status: 429,
+      headers: { "Retry-After": AUTH_RATE_LIMIT_RETRY_AFTER },
+    });
+  }
+  if (siteKey) {
+    const tsToken = form.get("cf-turnstile-response");
+    if (!(await verifyTurnstile(env, typeof tsToken === "string" ? tsToken : null, clientIp(request)))) {
+      return renderAuthorizePage(p, TURNSTILE_FAILED_MESSAGE, globalAs, { turnstileSiteKey: siteKey });
+    }
+  }
+
   const base = { c: p.code_challenge, r: p.redirect_uri, i: p.client_id, e: Date.now() + CODE_TTL_MS };
   let payload: CodePayload;
   if (p.mode === "user") {
     const userId = await verifyCredentials(String(form.get("email") ?? ""), String(form.get("password") ?? ""));
-    if (!userId) return renderAuthorizePage(p, "Email o password non validi.", globalAs);
+    if (!userId) return renderAuthorizePage(p, "Email o password non validi.", globalAs, { turnstileSiteKey: siteKey });
     payload = { ...base, u: userId };
   } else {
     const token = String(form.get("token") ?? "").trim();
     try {
       await resolveProjectFromToken(token);
     } catch {
-      return renderAuthorizePage(p, "Token non valido o revocato.");
+      return renderAuthorizePage(p, "Token non valido o revocato.", false, { turnstileSiteKey: siteKey });
     }
     payload = { ...base, t: token };
   }
@@ -371,9 +407,10 @@ async function handleRegister(request: Request): Promise<Response> {
 /**
  * Gestisce gli endpoint OAuth; restituisce null se il path non e' OAuth.
  * Le route /authorize e /token devono girare dentro withRequestPrisma
- * (validano il token su D1).
+ * (validano il token su D1). `env` abilita rate limit e Turnstile sul POST
+ * di /authorize e /global/authorize (facoltativo: senza, nessun controllo).
  */
-export async function handleOAuthRequest(request: Request): Promise<Response | null> {
+export async function handleOAuthRequest(request: Request, env?: CfEnv): Promise<Response | null> {
   const url = new URL(request.url);
   const origin = url.origin;
   const path = url.pathname;
@@ -415,7 +452,7 @@ export async function handleOAuthRequest(request: Request): Promise<Response | n
       token_endpoint_auth_methods_supported: ["none"],
     });
   }
-  if (path === `${G}/authorize`) return handleAuthorize(request, true);
+  if (path === `${G}/authorize`) return handleAuthorize(request, true, env);
   if (path === `${G}/token`) return handleToken(request, true);
   if (path === `${G}/register`) return handleRegister(request);
   if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp") {
@@ -437,7 +474,7 @@ export async function handleOAuthRequest(request: Request): Promise<Response | n
       token_endpoint_auth_methods_supported: ["none"],
     });
   }
-  if (path === "/authorize") return handleAuthorize(request);
+  if (path === "/authorize") return handleAuthorize(request, false, env);
   if (path === "/token") return handleToken(request);
   if (path === "/register") return handleRegister(request);
   return null;

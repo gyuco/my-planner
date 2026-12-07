@@ -70,7 +70,8 @@ afterEach(() => {
   spies.resolveProjectFromToken.mockClear();
   spies.compare.mockClear();
   vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  // Non restoreAllMocks: azzererebbe l'implementazione delle spy dei vi.mock.
+  vi.mocked(console.warn).mockRestore?.();
 });
 
 describe("oauth /authorize rate limit", () => {
