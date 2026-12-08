@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -31,7 +33,11 @@ class TaskAiPage extends StatefulWidget {
     required this.taskId,
     required this.projectId,
     this.onChanged,
+    this.changes,
   });
+
+  /// Task cambiati altrove (tempo reale): la pagina si ricarica.
+  final Stream<String?>? changes;
 
   final BoardApi api;
   final String taskId;
@@ -51,6 +57,7 @@ class _TaskAiPageState extends State<TaskAiPage> {
     onMessage: _toast,
     onChanged: widget.onChanged,
   );
+  StreamSubscription<String?>? _changes;
   late final _note = TextEditingController();
   late final _retryNote = TextEditingController();
 
@@ -59,6 +66,9 @@ class _TaskAiPageState extends State<TaskAiPage> {
     super.initState();
     _c.addListener(_sync);
     _c.load();
+    _changes = widget.changes?.listen((id) {
+      if (id == null || id == widget.taskId) _c.load();
+    });
   }
 
   /// Allinea i campi di testo quando il controller li riporta al salvato.
@@ -69,6 +79,7 @@ class _TaskAiPageState extends State<TaskAiPage> {
 
   @override
   void dispose() {
+    _changes?.cancel();
     _c.removeListener(_sync);
     _c.dispose();
     _note.dispose();

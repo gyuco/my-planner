@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,7 +18,11 @@ class TaskDetailPage extends StatefulWidget {
     this.statusLabels = const {},
     this.onChanged,
     this.onOpenAi,
+    this.changes,
   });
+
+  /// Task cambiati altrove (tempo reale): il dettaglio si ricarica.
+  final Stream<String?>? changes;
 
   final BoardApi api;
   final String taskId;
@@ -33,6 +39,24 @@ class TaskDetailPage extends StatefulWidget {
 class _TaskDetailPageState extends State<TaskDetailPage> {
   late Future<Task> _task = widget.api.task(widget.taskId);
   bool _moving = false;
+  StreamSubscription<String?>? _changes;
+
+  @override
+  void initState() {
+    super.initState();
+    _changes = widget.changes?.listen((id) {
+      if (id != null && id != widget.taskId) return;
+      setState(() {
+        _task = widget.api.task(widget.taskId);
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _changes?.cancel();
+    super.dispose();
+  }
 
   Future<void> _move(String status) async {
     setState(() => _moving = true);

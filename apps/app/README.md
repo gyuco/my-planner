@@ -14,7 +14,16 @@ Stesse chiamate e stessa logica del frontend web (`App.tsx`, `FilterBar.tsx`):
 - Filtri: Assegnati a me, priorita' (piu' di una), Solo bloccati, Mostra sotto-task, tag, assegnatario (anche "Non assegnato"). Ricerca e tag vanno al server, il resto si applica lato client; di default le sotto-task sono nascoste, tranne con un filtro per persona o una ricerca.
 - Card con tipo, priorita', complessita', badge AI (passo in attesa, "🤖 Coder AI al lavoro", "❓ In attesa di risposta", "⛔ Bloccato: motivo"), padre, progetto (vista aggregata), avanzamento delle sotto-task, blocco, scadenza e assegnatario. Il tocco apre il dettaglio (`GET /tasks/:id`) con la descrizione in markdown.
 - Da 900px la lista progetti e i filtri stanno sempre a schermo; sotto, progetti nel menu laterale e filtri nel pannello "Filtri".
-- Non ancora presenti: modifica dei campi del task (titolo, descrizione, assegnatario, ...), aggiornamento in tempo reale (si usa il pulsante Aggiorna), statistiche, testi in inglese/spagnolo.
+- Non ancora presenti: modifica dei campi del task (titolo, descrizione, assegnatario, ...), statistiche, testi in inglese/spagnolo.
+
+## Tempo reale
+
+Come il web (`apps/web/src/lib/realtime.ts`, API_CONTRACT.md §6quinquies): un WebSocket per progetto verso `API_BASE_URL/realtime/projects/:id`, sul progetto aperto o, nella vista aggregata, sui progetti inclusi.
+
+- Il JWT viaggia come secondo sottoprotocollo (`my-planner.v1`, token); `ping` ogni 30 s.
+- Ogni avviso `board.changed` (altri utenti, agenti via MCP) ricarica la board, raggruppando gli avvisi entro 300 ms. Si ricaricano anche il dettaglio e la Gestione AI aperti sul task coinvolto.
+- Caduta: nuovo tentativo con attesa crescente fino a 5 minuti, e alla riconnessione si ricarica tutto (avvisi persi). Tornando in primo piano l'app riprova subito.
+- Solo sul deploy Cloudflare (Durable Object): sullo stack Node/Docker l'endpoint non esiste, l'app ritenta in silenzio e resta utilizzabile col pulsante Aggiorna.
 
 ## Cambio di stato
 
@@ -84,6 +93,7 @@ lib/
   src/features/auth/        login, sessione, portachiavi
   src/features/board/       progetti, board, filtri, dettaglio, completati, cambio di stato
   src/features/ai/          gestione AI del task, domande del triage, sessione Claude
+  src/features/realtime/    board in tempo reale (WebSocket)
 ```
 
 L'app non fa parte dei workspace npm: non ha `package.json` e non entra in `npm run test` / `typecheck`.

@@ -5,6 +5,7 @@ import '../../core/models/board.dart';
 import '../../core/models/task.dart';
 import '../ai/task_ai_page.dart';
 import '../auth/auth_controller.dart';
+import '../realtime/realtime_board.dart';
 import 'board_api.dart';
 import 'board_view.dart';
 import 'done_tasks_page.dart';
@@ -18,10 +19,18 @@ import 'workspace_controller.dart';
 /// Schermata principale: progetti, filtri e board.
 /// Da 900px in su la lista progetti e' fissa a sinistra, sotto sta in un menu.
 class WorkspacePage extends StatefulWidget {
-  const WorkspacePage({super.key, required this.auth, required this.api});
+  const WorkspacePage({
+    super.key,
+    required this.auth,
+    required this.api,
+    this.realtime,
+  });
 
   final AuthController auth;
   final ApiClient api;
+
+  /// Connettore della board in tempo reale; null = disattivata.
+  final RealtimeConnector? realtime;
 
   @override
   State<WorkspacePage> createState() => _WorkspacePageState();
@@ -38,17 +47,29 @@ class _WorkspacePageState extends State<WorkspacePage> {
     api: _boardApi,
     currentUserId: widget.auth.user?.id,
     onUnauthorized: widget.auth.expireSession,
+    realtime: widget.realtime == null
+        ? null
+        : (onChange) => RealtimeBoard(
+            baseUrl: widget.api.baseUrl,
+            token: () => widget.auth.token,
+            onChange: onChange,
+            connect: widget.realtime,
+          ),
   );
+  // Tornando in primo piano (mobile, desktop) si riconnette subito.
+  late final _lifecycle = AppLifecycleListener(onResume: _ws.wakeRealtime);
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
   @override
   void initState() {
     super.initState();
+    _lifecycle;
     _ws.init();
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _ws.dispose();
     super.dispose();
   }
@@ -62,6 +83,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
           statusLabels: _ws.isAggregated ? const {} : _ws.statusLabels,
           onChanged: _ws.reload,
           onOpenAi: _openAi,
+          changes: _ws.taskChanges,
         ),
       ),
     );
@@ -94,6 +116,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
           taskId: task.id,
           projectId: task.projectId,
           onChanged: _ws.reload,
+          changes: _ws.taskChanges,
         ),
       ),
     );

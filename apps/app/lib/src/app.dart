@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'features/realtime/realtime_board.dart';
+
 import 'features/auth/auth_controller.dart';
 import 'features/auth/login_page.dart';
 import 'core/api/api_client.dart';
@@ -7,10 +9,18 @@ import 'features/board/workspace_page.dart';
 
 /// Radice dell'app: tema e scelta tra login e home in base all'autenticazione.
 class MyPlannerApp extends StatefulWidget {
-  const MyPlannerApp({super.key, required this.auth, required this.api});
+  const MyPlannerApp({
+    super.key,
+    required this.auth,
+    required this.api,
+    this.realtime,
+  });
 
   final AuthController auth;
   final ApiClient api;
+
+  /// Connettore della board in tempo reale; null = disattivata (test).
+  final RealtimeConnector? realtime;
 
   @override
   State<MyPlannerApp> createState() => _MyPlannerAppState();
@@ -48,6 +58,7 @@ class _MyPlannerAppState extends State<MyPlannerApp> {
           AuthStatus.authenticated => WorkspacePage(
             auth: widget.auth,
             api: widget.api,
+            realtime: widget.realtime,
           ),
         },
       ),

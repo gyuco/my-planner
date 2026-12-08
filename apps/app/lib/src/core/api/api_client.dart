@@ -37,6 +37,9 @@ class ApiClient {
       _http = httpClient ?? http.Client();
 
   final String _baseUrl;
+
+  /// URL base della REST API, senza `/` finale.
+  String get baseUrl => _baseUrl;
   final http.Client _http;
 
   Future<Object?> get(String path, {String? token}) =>

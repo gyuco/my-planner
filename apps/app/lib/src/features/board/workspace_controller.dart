@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/models/board.dart';
 import '../../core/models/project.dart';
+import '../realtime/realtime_board.dart';
 import 'board_api.dart';
 import 'board_filters.dart';
 
@@ -16,7 +19,51 @@ class WorkspaceController extends ChangeNotifier {
     required this._api,
     required this.currentUserId,
     this._onUnauthorized,
-  });
+    RealtimeBoard Function(void Function(Set<String?> taskIds) onChange)?
+    realtime,
+  }) {
+    _realtime = realtime?.call(_onRemoteChange);
+  }
+
+  late final RealtimeBoard? _realtime;
+  final _taskChanges = StreamController<String?>.broadcast();
+
+  /// Task cambiati altrove (altri utenti, agenti via MCP): le pagine aperte
+  /// su quel task si ricaricano. `null` = cambiamenti sconosciuti.
+  Stream<String?> get taskChanges => _taskChanges.stream;
+
+  /// Progetti da ascoltare in tempo reale: quello aperto o, sulla vista
+  /// aggregata, quelli inclusi (tutti i non archiviati), come nel web.
+  List<String> get realtimeProjectIds {
+    final id = selected;
+    if (id == null) return const [];
+    if (id != allProjects) return [id];
+    final ids = aggregatedProjectIds;
+    if (ids != null && ids.isNotEmpty) return ids;
+    return [
+      for (final p in projects)
+        if (!p.archived) p.id,
+    ];
+  }
+
+  /// App di nuovo in primo piano: riconnette subito il tempo reale.
+  void wakeRealtime() => _realtime?.wake();
+
+  void _onRemoteChange(Set<String?> taskIds) {
+    if (_disposed) return;
+    reload();
+    taskIds.forEach(_taskChanges.add);
+  }
+
+  bool _disposed = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _realtime?.dispose();
+    _taskChanges.close();
+    super.dispose();
+  }
 
   static const loadProjectsError = 'Impossibile caricare i progetti';
   static const loadBoardError = 'Impossibile caricare la board';
@@ -87,6 +134,7 @@ class WorkspaceController extends ChangeNotifier {
     statusLabels = const {};
     doneCount = null;
     notifyListeners();
+    _realtime?.watch(realtimeProjectIds);
     await Future.wait([_loadStatuses(id), reload()]);
   }
 
@@ -112,6 +160,7 @@ class WorkspaceController extends ChangeNotifier {
     final isAll = next.length == all.length && all.every(next.contains);
     aggregatedProjectIds = isAll ? null : next;
     notifyListeners();
+    _realtime?.watch(realtimeProjectIds);
     await reload();
   }
 
