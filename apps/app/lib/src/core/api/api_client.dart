@@ -45,6 +45,9 @@ class ApiClient {
   Future<Object?> post(String path, {Object? body, String? token}) =>
       _send('POST', path, body: body, token: token);
 
+  Future<Object?> put(String path, {Object? body, String? token}) =>
+      _send('PUT', path, body: body, token: token);
+
   Future<Object?> _send(
     String method,
     String path, {

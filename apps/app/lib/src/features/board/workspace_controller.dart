@@ -20,6 +20,8 @@ class WorkspaceController extends ChangeNotifier {
 
   static const loadProjectsError = 'Impossibile caricare i progetti';
   static const loadBoardError = 'Impossibile caricare la board';
+  static const moveError = 'Errore durante il cambio di stato';
+  static const sendBackError = 'Errore nel rimettere in corso il task';
 
   final BoardApi _api;
   final String? currentUserId;
@@ -44,6 +46,9 @@ class WorkspaceController extends ChangeNotifier {
 
   int _boardRequest = 0;
   int _doneRequest = 0;
+
+  /// Chiamate REST, per le schermate aperte dalla board.
+  BoardApi get api => _api;
 
   bool get isAggregated => selected == allProjects;
 
@@ -195,6 +200,26 @@ class WorkspaceController extends ChangeNotifier {
     } on ApiException catch (e) {
       _handleUnauthorized(e);
     }
+  }
+
+  /// Sposta il task nello stato dato e ricarica la board.
+  /// Restituisce il messaggio d'errore, null se riuscito.
+  Future<String?> moveTask(String taskId, String status) =>
+      _mutate(() => _api.moveTask(taskId, status), moveError);
+
+  /// Testing -> In progress con il messaggio (aggiunto come commento).
+  Future<String?> sendBack(String taskId, String message) =>
+      _mutate(() => _api.sendBack(taskId, message.trim()), sendBackError);
+
+  Future<String?> _mutate(Future<Object?> Function() call, String fallback) async {
+    try {
+      await call();
+    } on ApiException catch (e) {
+      if (_handleUnauthorized(e)) return null;
+      return e.message ?? fallback;
+    }
+    await reload();
+    return null;
   }
 
   bool _handleUnauthorized(ApiException e) {

@@ -1,3 +1,5 @@
+import 'ai.dart';
+
 /// Task come lo restituiscono board, liste e dettaglio (API_CONTRACT.md §4-5).
 /// Contiene i campi usati dall'app; il resto resta sul server.
 class Task {
@@ -25,7 +27,7 @@ class Task {
     this.subtasks = const [],
     this.commentsCount,
     this.attachmentsCount,
-    this.aiEnabled = false,
+    this.ai = const TaskAi(),
     this.createdAt,
     this.updatedAt,
   });
@@ -64,7 +66,7 @@ class Task {
       ],
       commentsCount: (json['commentsCount'] as num?)?.toInt(),
       attachmentsCount: (json['attachmentsCount'] as num?)?.toInt(),
-      aiEnabled: ai is Map && ai['enabled'] == true,
+      ai: ai is Map ? TaskAi.fromJson(ai.cast<String, Object?>()) : const TaskAi(),
       createdAt: _date(json['createdAt']),
       updatedAt: _date(json['updatedAt']),
     );
@@ -105,7 +107,9 @@ class Task {
   final List<SubtaskSummary> subtasks;
   final int? commentsCount;
   final int? attachmentsCount;
-  final bool aiEnabled;
+  final TaskAi ai;
+
+  bool get aiEnabled => ai.enabled;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -135,7 +139,7 @@ class Task {
     subtasks: subtasks,
     commentsCount: commentsCount,
     attachmentsCount: attachmentsCount,
-    aiEnabled: aiEnabled,
+    ai: ai,
     createdAt: createdAt,
     updatedAt: updatedAt,
   );
