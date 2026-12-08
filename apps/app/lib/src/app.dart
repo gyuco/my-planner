@@ -2,13 +2,15 @@ import 'package:material_ui/material_ui.dart';
 
 import 'features/auth/auth_controller.dart';
 import 'features/auth/login_page.dart';
-import 'features/home/home_page.dart';
+import 'core/api/api_client.dart';
+import 'features/board/workspace_page.dart';
 
 /// Radice dell'app: tema e scelta tra login e home in base all'autenticazione.
 class MyPlannerApp extends StatefulWidget {
-  const MyPlannerApp({super.key, required this.auth});
+  const MyPlannerApp({super.key, required this.auth, required this.api});
 
   final AuthController auth;
+  final ApiClient api;
 
   @override
   State<MyPlannerApp> createState() => _MyPlannerAppState();
@@ -39,11 +41,14 @@ class _MyPlannerAppState extends State<MyPlannerApp> {
         listenable: widget.auth,
         builder: (context, _) => switch (widget.auth.status) {
           AuthStatus.checking => const Scaffold(
-              body: Center(child: CircularProgressIndicator()),
-            ),
+            body: Center(child: CircularProgressIndicator()),
+          ),
           AuthStatus.unreachable => _UnreachablePage(auth: widget.auth),
           AuthStatus.unauthenticated => LoginPage(auth: widget.auth),
-          AuthStatus.authenticated => HomePage(auth: widget.auth),
+          AuthStatus.authenticated => WorkspacePage(
+            auth: widget.auth,
+            api: widget.api,
+          ),
         },
       ),
     );

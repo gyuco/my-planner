@@ -11,15 +11,16 @@ import '../../helpers.dart';
 AuthController controllerWith(
   MockClientHandler handler, {
   MemoryTokenStorage? storage,
-}) =>
-    AuthController(
-      api: ApiClient(baseUrl: 'http://x', httpClient: MockClient(handler)),
-      storage: storage ?? MemoryTokenStorage(),
-    );
+}) => AuthController(
+  api: ApiClient(baseUrl: 'http://x', httpClient: MockClient(handler)),
+  storage: storage ?? MemoryTokenStorage(),
+);
 
-http.Response json(Object body, [int status = 200]) =>
-    http.Response(jsonEncode(body), status,
-        headers: {'content-type': 'application/json'});
+http.Response json(Object body, [int status = 200]) => http.Response(
+  jsonEncode(body),
+  status,
+  headers: {'content-type': 'application/json'},
+);
 
 void main() {
   group('login', () {
@@ -42,7 +43,8 @@ void main() {
     test('manager: accesso negato e token non salvato', () async {
       final storage = MemoryTokenStorage();
       final auth = controllerWith(
-        (_) async => json({'token': validJwt(), 'user': userJson(role: 'manager')}),
+        (_) async =>
+            json({'token': validJwt(), 'user': userJson(role: 'manager')}),
         storage: storage,
       );
 
@@ -55,9 +57,14 @@ void main() {
     });
 
     test('credenziali errate: messaggio del server', () async {
-      final auth = controllerWith((_) async => json(
-          {'error': {'code': 'UNAUTHORIZED', 'message': 'Credenziali non valide'}},
-          401));
+      final auth = controllerWith(
+        (_) async => json({
+          'error': {
+            'code': 'UNAUTHORIZED',
+            'message': 'Credenziali non valide',
+          },
+        }, 401),
+      );
 
       await auth.login('a', 'b');
 
@@ -66,7 +73,9 @@ void main() {
     });
 
     test('server irraggiungibile', () async {
-      final auth = controllerWith((_) async => throw http.ClientException('down'));
+      final auth = controllerWith(
+        (_) async => throw http.ClientException('down'),
+      );
 
       await auth.login('a', 'b');
 
@@ -102,9 +111,12 @@ void main() {
 
     test('token scaduto: cancellato senza chiamare il server', () async {
       final storage = MemoryTokenStorage(
-          fakeJwt(exp: DateTime.now().subtract(const Duration(minutes: 1))));
-      final auth = controllerWith((_) async => fail('nessuna chiamata attesa'),
-          storage: storage);
+        fakeJwt(exp: DateTime.now().subtract(const Duration(minutes: 1))),
+      );
+      final auth = controllerWith(
+        (_) async => fail('nessuna chiamata attesa'),
+        storage: storage,
+      );
 
       await auth.restore();
 
@@ -114,8 +126,10 @@ void main() {
 
     test('non piu\' admin: token cancellato e messaggio', () async {
       final storage = MemoryTokenStorage(validJwt());
-      final auth = controllerWith((_) async => json(userJson(role: 'manager')),
-          storage: storage);
+      final auth = controllerWith(
+        (_) async => json(userJson(role: 'manager')),
+        storage: storage,
+      );
 
       await auth.restore();
 
@@ -127,8 +141,11 @@ void main() {
     test('401: sessione scaduta', () async {
       final storage = MemoryTokenStorage(validJwt());
       final auth = controllerWith(
-          (_) async => json({'error': {'code': 'UNAUTHORIZED', 'message': 'x'}}, 401),
-          storage: storage);
+        (_) async => json({
+          'error': {'code': 'UNAUTHORIZED', 'message': 'x'},
+        }, 401),
+        storage: storage,
+      );
 
       await auth.restore();
 
@@ -168,6 +185,21 @@ void main() {
 
     expect(auth.status, AuthStatus.unauthenticated);
     expect(auth.user, isNull);
+    expect(storage.token, isNull);
+  });
+
+  test('sessione scaduta durante l\'uso: login con messaggio', () async {
+    final storage = MemoryTokenStorage();
+    final auth = controllerWith(
+      (_) async => json({'token': validJwt(), 'user': userJson()}),
+      storage: storage,
+    );
+    await auth.login('a', 'b');
+
+    await auth.expireSession();
+
+    expect(auth.status, AuthStatus.unauthenticated);
+    expect(auth.error, 'Sessione scaduta, effettua di nuovo il login');
     expect(storage.token, isNull);
   });
 }

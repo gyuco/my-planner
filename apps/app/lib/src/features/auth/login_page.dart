@@ -51,13 +51,17 @@ class _LoginPageState extends State<LoginPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text('My Planner',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.headlineMedium),
+                        Text(
+                          'My Planner',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.headlineMedium,
+                        ),
                         const SizedBox(height: 4),
-                        Text('Pianifica con intenzione.',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodyMedium),
+                        Text(
+                          'Pianifica con intenzione.',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyMedium,
+                        ),
                         const SizedBox(height: 32),
                         TextFormField(
                           key: const Key('login-email'),
@@ -73,8 +77,9 @@ class _LoginPageState extends State<LoginPage> {
                         TextFormField(
                           key: const Key('login-password'),
                           controller: _password,
-                          decoration:
-                              const InputDecoration(labelText: 'Password'),
+                          decoration: const InputDecoration(
+                            labelText: 'Password',
+                          ),
                           obscureText: true,
                           autofillHints: const [AutofillHints.password],
                           textInputAction: TextInputAction.done,
@@ -83,8 +88,10 @@ class _LoginPageState extends State<LoginPage> {
                         ),
                         if (auth.error != null) ...[
                           const SizedBox(height: 16),
-                          Text(auth.error!,
-                              style: TextStyle(color: theme.colorScheme.error)),
+                          Text(
+                            auth.error!,
+                            style: TextStyle(color: theme.colorScheme.error),
+                          ),
                         ],
                         const SizedBox(height: 24),
                         FilledButton(

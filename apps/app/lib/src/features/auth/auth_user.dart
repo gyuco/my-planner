@@ -11,14 +11,14 @@ class AuthUser {
   });
 
   factory AuthUser.fromJson(Map<String, Object?> json) => AuthUser(
-        id: json['id'] as String,
-        email: json['email'] as String,
-        firstName: json['firstName'] as String? ?? '',
-        lastName: json['lastName'] as String? ?? '',
-        role: json['role'] as String,
-        projectIds: (json['projectIds'] as List?)?.cast<String>() ?? const [],
-        avatarVersion: json['avatarVersion'] as int?,
-      );
+    id: json['id'] as String,
+    email: json['email'] as String,
+    firstName: json['firstName'] as String? ?? '',
+    lastName: json['lastName'] as String? ?? '',
+    role: json['role'] as String,
+    projectIds: (json['projectIds'] as List?)?.cast<String>() ?? const [],
+    avatarVersion: json['avatarVersion'] as int?,
+  );
 
   final String id;
   final String email;

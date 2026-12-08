@@ -43,18 +43,22 @@ void main() {
   test('legge code e message dall\'envelope di errore', () async {
     final client = ApiClient(
       baseUrl: 'http://x',
-      httpClient: MockClient((_) async => http.Response(
-            '{"error":{"code":"UNAUTHORIZED","message":"Credenziali non valide"}}',
-            401,
-          )),
+      httpClient: MockClient(
+        (_) async => http.Response(
+          '{"error":{"code":"UNAUTHORIZED","message":"Credenziali non valide"}}',
+          401,
+        ),
+      ),
     );
 
     expect(
       () => client.get('/auth/me'),
-      throwsA(isA<ApiException>()
-          .having((e) => e.status, 'status', 401)
-          .having((e) => e.code, 'code', 'UNAUTHORIZED')
-          .having((e) => e.message, 'message', 'Credenziali non valide')),
+      throwsA(
+        isA<ApiException>()
+            .having((e) => e.status, 'status', 401)
+            .having((e) => e.code, 'code', 'UNAUTHORIZED')
+            .having((e) => e.message, 'message', 'Credenziali non valide'),
+      ),
     );
   });
 
@@ -66,7 +70,9 @@ void main() {
 
     expect(
       () => client.get('/auth/me'),
-      throwsA(isA<ApiException>().having((e) => e.isNetworkError, 'network', true)),
+      throwsA(
+        isA<ApiException>().having((e) => e.isNetworkError, 'network', true),
+      ),
     );
   });
 }

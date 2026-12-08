@@ -14,14 +14,14 @@ String fakeJwt({DateTime? exp}) {
 String validJwt() => fakeJwt(exp: DateTime.now().add(const Duration(days: 30)));
 
 Map<String, Object?> userJson({String role = 'admin'}) => {
-      'id': 'u1',
-      'email': 'admin@example.com',
-      'firstName': 'Ada',
-      'lastName': 'Lovelace',
-      'role': role,
-      'projectIds': <String>[],
-      'avatarVersion': null,
-    };
+  'id': 'u1',
+  'email': 'admin@example.com',
+  'firstName': 'Ada',
+  'lastName': 'Lovelace',
+  'role': role,
+  'projectIds': <String>[],
+  'avatarVersion': null,
+};
 
 class MemoryTokenStorage implements TokenStorage {
   MemoryTokenStorage([this.token]);
@@ -37,3 +37,56 @@ class MemoryTokenStorage implements TokenStorage {
   @override
   Future<void> clear() async => token = null;
 }
+
+Map<String, Object?> taskJson(
+  String id, {
+  String title = 'Task',
+  String status = 'todo',
+  String priority = 'medium',
+  String type = 'feature',
+  List<String> tags = const [],
+  String? assigneeId,
+  String? assigneeName,
+  String? parentId,
+  int blockedByOpenCount = 0,
+  int subtaskCount = 0,
+  String projectId = 'p1',
+  String? projectName,
+  int? complexity,
+  String? dueDate,
+  bool aiEnabled = false,
+}) => {
+  'id': id,
+  'projectId': projectId,
+  'title': title,
+  'description': 'Descrizione di $title',
+  'status': status,
+  'type': type,
+  'priority': priority,
+  'complexity': complexity,
+  'tags': tags,
+  'dueDate': dueDate,
+  'assigneeId': assigneeId,
+  'assigneeName': assigneeName,
+  'ownerId': null,
+  'ownerName': null,
+  'createdAt': '2026-12-01T10:00:00.000Z',
+  'updatedAt': '2026-12-01T10:00:00.000Z',
+  'projectName': ?projectName,
+  'blockedByOpenCount': blockedByOpenCount,
+  'parentId': parentId,
+  'subtaskCount': subtaskCount,
+  'openSubtaskCount': subtaskCount,
+  'ai': {'enabled': aiEnabled, 'steps': <String>[]},
+};
+
+Map<String, Object?> boardJson(
+  Map<String, List<Map<String, Object?>>> columns,
+) => {
+  'draft': <Object?>[],
+  'todo': <Object?>[],
+  'in_progress': <Object?>[],
+  'testing': <Object?>[],
+  'done': <Object?>[],
+  ...columns,
+};

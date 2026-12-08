@@ -85,7 +85,9 @@ class AuthController extends ChangeNotifier {
         '/auth/login',
         body: {'email': email, 'password': password},
       ) as Map;
-      final user = AuthUser.fromJson((json['user'] as Map).cast<String, Object?>());
+      final user = AuthUser.fromJson(
+        (json['user'] as Map).cast<String, Object?>(),
+      );
       if (!user.isAdmin) {
         return _set(AuthStatus.unauthenticated, error: adminOnlyMessage);
       }
@@ -105,6 +107,12 @@ class AuthController extends ChangeNotifier {
       _busy = false;
       notifyListeners();
     }
+  }
+
+  /// Il server ha rifiutato il token durante l'uso (401): torna al login.
+  Future<void> expireSession() async {
+    await _storage.clear();
+    _set(AuthStatus.unauthenticated, error: sessionExpiredMessage);
   }
 
   Future<void> logout() async {

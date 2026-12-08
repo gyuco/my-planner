@@ -13,10 +13,10 @@ class ApiException implements Exception {
   });
 
   const ApiException.network()
-      : status = 0,
-        code = null,
-        message = null,
-        isNetworkError = true;
+    : status = 0,
+      code = null,
+      message = null,
+      isNetworkError = true;
 
   /// Status HTTP; 0 quando il server non e' stato raggiunto.
   final int status;
@@ -31,10 +31,10 @@ class ApiException implements Exception {
 /// Client minimo per la REST API di My Planner.
 class ApiClient {
   ApiClient({required String baseUrl, http.Client? httpClient})
-      : _baseUrl = baseUrl.endsWith('/')
-            ? baseUrl.substring(0, baseUrl.length - 1)
-            : baseUrl,
-        _http = httpClient ?? http.Client();
+    : _baseUrl = baseUrl.endsWith('/')
+          ? baseUrl.substring(0, baseUrl.length - 1)
+          : baseUrl,
+      _http = httpClient ?? http.Client();
 
   final String _baseUrl;
   final http.Client _http;
