@@ -7,7 +7,14 @@ import 'task.dart';
 const aiSteps = ['triage', 'coder', 'reviewer'];
 const aiStepModes = ['auto', 'manual', 'off'];
 const aiNotifyModes = ['end', 'each', 'none'];
-const aiPresets = ['full', 'full_approval', 'triage_only', 'coder_only', 'reviewer_only', 'triage_review'];
+const aiPresets = [
+  'full',
+  'full_approval',
+  'triage_only',
+  'coder_only',
+  'reviewer_only',
+  'triage_review',
+];
 
 /// Rimandi del reviewer dopo i quali il percorso si ferma.
 const aiMaxRejects = 3;
@@ -22,7 +29,11 @@ const aiAskMaxRounds = 3;
 const aiRunTtl = Duration(minutes: 60);
 
 /// Colonna da cui parte ciascun passo.
-const aiStepStatus = {'triage': 'draft', 'coder': 'todo', 'reviewer': 'testing'};
+const aiStepStatus = {
+  'triage': 'draft',
+  'coder': 'todo',
+  'reviewer': 'testing',
+};
 
 typedef AiPipeline = Map<String, String>;
 
@@ -40,20 +51,27 @@ const aiPresetPipelines = <String, AiPipeline>{
 /// Preset che corrisponde esattamente alla pipeline, null se personalizzata.
 String? aiPresetOf(AiPipeline pipeline) {
   for (final preset in aiPresets) {
-    if (aiSteps.every((s) => aiPresetPipelines[preset]![s] == pipeline[s])) return preset;
+    if (aiSteps.every((s) => aiPresetPipelines[preset]![s] == pipeline[s])) {
+      return preset;
+    }
   }
   return null;
 }
 
 /// Passi attivi (non off), in ordine canonico.
-List<String> aiPipelineSteps(AiPipeline pipeline) =>
-    [for (final s in aiSteps) if (pipeline[s] != 'off') s];
+List<String> aiPipelineSteps(AiPipeline pipeline) => [
+  for (final s in aiSteps)
+    if (pipeline[s] != 'off') s,
+];
 
 /// Pipeline dai passi (risposte senza pipeline): presenti `auto`, assenti `off`.
-AiPipeline aiPipelineFromSteps(List<String> steps, [AiPipeline base = aiPipelineOff]) => {
-      for (final s in aiSteps)
-        s: steps.contains(s) ? (base[s] != 'off' ? base[s]! : 'auto') : 'off',
-    };
+AiPipeline aiPipelineFromSteps(
+  List<String> steps, [
+  AiPipeline base = aiPipelineOff,
+]) => {
+  for (final s in aiSteps)
+    s: steps.contains(s) ? (base[s] != 'off' ? base[s]! : 'auto') : 'off',
+};
 
 class AiRunning {
   const AiRunning(this.step, this.startedAt);
@@ -67,7 +85,12 @@ class AiFailure {
 }
 
 class AiBlock {
-  const AiBlock({this.step, required this.cause, required this.reason, this.sessionUrl});
+  const AiBlock({
+    this.step,
+    required this.cause,
+    required this.reason,
+    this.sessionUrl,
+  });
   final String? step;
 
   /// `ai_fail`, `lock_expired`, `max_rejects` o `no_repo`.
@@ -77,7 +100,12 @@ class AiBlock {
 }
 
 class AiSession {
-  const AiSession({required this.step, this.sessionUrl, this.firedAt, this.outcome});
+  const AiSession({
+    required this.step,
+    this.sessionUrl,
+    this.firedAt,
+    this.outcome,
+  });
 
   /// `triage`, `coder`, `reviewer` o `interactive`.
   final String step;
@@ -129,11 +157,17 @@ class TaskAi {
       notify: json['notify'] as String? ?? 'end',
       watcherName: json['watcherName'] as String?,
       note: json['note'] as String?,
-      running: running is Map && DateTime.tryParse('${running['startedAt']}') != null
-          ? AiRunning(running['step'] as String, DateTime.parse(running['startedAt'] as String))
+      running:
+          running is Map && DateTime.tryParse('${running['startedAt']}') != null
+          ? AiRunning(
+              running['step'] as String,
+              DateTime.parse(running['startedAt'] as String),
+            )
           : null,
       rejectCount: (json['rejectCount'] as num?)?.toInt() ?? 0,
-      failure: failure is Map ? AiFailure(failure['reason'] as String? ?? '') : null,
+      failure: failure is Map
+          ? AiFailure(failure['reason'] as String? ?? '')
+          : null,
       blocked: blocked is Map
           ? AiBlock(
               step: blocked['step'] as String?,
@@ -155,7 +189,10 @@ class TaskAi {
             ),
       ],
       waiting: waiting is Map
-          ? AiWaiting(waiting['commentId'] as String, (waiting['round'] as num?)?.toInt() ?? 1)
+          ? AiWaiting(
+              waiting['commentId'] as String,
+              (waiting['round'] as num?)?.toInt() ?? 1,
+            )
           : null,
     );
   }
@@ -203,9 +240,14 @@ String? aiPendingStep(Task task, [DateTime? now]) {
 String? claudeSessionHref(String? url) {
   final value = url?.trim();
   if (value == null || value.isEmpty) return null;
-  final normalized = value.replaceFirst(RegExp(r'/code/cse_'), '/code/session_');
+  final normalized = value.replaceFirst(
+    RegExp(r'/code/cse_'),
+    '/code/session_',
+  );
   final uri = Uri.tryParse(normalized);
-  if (uri == null || uri.scheme != 'https' || uri.host != 'claude.ai') return null;
+  if (uri == null || uri.scheme != 'https' || uri.host != 'claude.ai') {
+    return null;
+  }
   if (uri.hasPort || uri.userInfo.isNotEmpty) return null;
   if (!RegExp(r'^/code/[^/]+').hasMatch(uri.path)) return null;
   return uri.toString();
@@ -214,17 +256,26 @@ String? claudeSessionHref(String? url) {
 final _githubPr = RegExp(r'^https://github\.com/[^/]+/[^/]+/pull/\d+$');
 
 /// Link della PR solo se e' una pull request GitHub.
-String? githubPrHref(String? url) => url != null && _githubPr.hasMatch(url) ? url : null;
+String? githubPrHref(String? url) =>
+    url != null && _githubPr.hasMatch(url) ? url : null;
 
 /// Stato suggerito per un padre in base alle sotto-task (null se non ne ha).
 String? suggestParentStatus(Map<String, int> counts) {
   int c(String k) => counts[k] ?? 0;
   final custom = c('custom');
-  final total = c('draft') + c('todo') + c('in_progress') + c('testing') + c('done') + custom;
+  final total =
+      c('draft') +
+      c('todo') +
+      c('in_progress') +
+      c('testing') +
+      c('done') +
+      custom;
   if (total == 0) return null;
   if (c('done') == total) return 'done';
   if (c('testing') + c('done') == total) return 'testing';
-  if (c('in_progress') + c('testing') + c('done') + custom > 0) return 'in_progress';
+  if (c('in_progress') + c('testing') + c('done') + custom > 0) {
+    return 'in_progress';
+  }
   if (c('draft') == total) return 'draft';
   return 'todo';
 }
@@ -259,12 +310,21 @@ class AiQuestion {
 }
 
 class AiQuestionSet {
-  const AiQuestionSet({required this.commentId, required this.summary, required this.questions, required this.round});
+  const AiQuestionSet({
+    required this.commentId,
+    required this.summary,
+    required this.questions,
+    required this.round,
+  });
 
   /// Domande di un commento `ai_question`, null se assenti o non valide.
   static AiQuestionSet? fromComment(Map<String, Object?> comment) {
     final s = comment['kind'] == 'ai_question' ? comment['structured'] : null;
-    if (s is! Map || s['questions'] is! List || (s['questions'] as List).isEmpty) return null;
+    if (s is! Map ||
+        s['questions'] is! List ||
+        (s['questions'] as List).isEmpty) {
+      return null;
+    }
     try {
       return AiQuestionSet(
         commentId: comment['id'] as String,
@@ -278,7 +338,11 @@ class AiQuestionSet {
               context: q['context'] as String? ?? '',
               options: [
                 for (final o in (q['options'] as List).cast<Map>())
-                  AiQuestionOption(o['id'] as String, o['label'] as String? ?? '', o['consequence'] as String? ?? ''),
+                  AiQuestionOption(
+                    o['id'] as String,
+                    o['label'] as String? ?? '',
+                    o['consequence'] as String? ?? '',
+                  ),
               ],
               recommended: q['recommended'] as String,
               recommendationReason: q['recommendationReason'] as String? ?? '',
@@ -307,8 +371,8 @@ class AiAnswer {
   final String? freeText;
 
   Map<String, Object?> toJson() => {
-        'questionId': questionId,
-        'optionId': optionId,
-        'freeText': ?freeText,
-      };
+    'questionId': questionId,
+    'optionId': optionId,
+    'freeText': ?freeText,
+  };
 }

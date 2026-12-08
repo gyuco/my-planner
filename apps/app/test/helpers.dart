@@ -107,64 +107,65 @@ Map<String, Object?> aiJson({
   String? prUrl,
   List<Map<String, Object?>> sessions = const [],
   Map<String, Object?>? waiting,
-}) =>
-    {
-      'enabled': enabled,
-      'steps': steps,
-      'pipeline': pipeline ??
-          {
-            for (final s in ['triage', 'coder', 'reviewer']) s: steps.contains(s) ? 'auto' : 'off',
-          },
-      'notify': notify,
-      'watcherId': 'u1',
-      'watcherName': watcherName,
-      'note': note,
-      'running': running,
-      'rejectCount': rejectCount,
-      'failure': failure,
-      'blocked': blocked,
-      'branch': branch,
-      'prUrl': prUrl,
-      'sessions': sessions,
-      'waiting': waiting,
-      'askRounds': waiting == null ? 0 : 1,
-    };
+}) => {
+  'enabled': enabled,
+  'steps': steps,
+  'pipeline':
+      pipeline ??
+      {
+        for (final s in ['triage', 'coder', 'reviewer'])
+          s: steps.contains(s) ? 'auto' : 'off',
+      },
+  'notify': notify,
+  'watcherId': 'u1',
+  'watcherName': watcherName,
+  'note': note,
+  'running': running,
+  'rejectCount': rejectCount,
+  'failure': failure,
+  'blocked': blocked,
+  'branch': branch,
+  'prUrl': prUrl,
+  'sessions': sessions,
+  'waiting': waiting,
+  'askRounds': waiting == null ? 0 : 1,
+};
 
 Map<String, Object?> questionComment(String id) => {
-      'id': id,
-      'taskId': 't1',
-      'body': 'domande',
-      'createdAt': '2026-12-08T10:00:00.000Z',
-      'kind': 'ai_question',
-      'authorRole': 'agent',
-      'structured': {
-        'summary': 'Serve chiarire due punti',
-        'round': 1,
-        'questions': [
-          {
-            'id': 'q1',
-            'text': 'Quale database?',
-            'context': 'Il progetto non lo dice',
-            'options': [
-              {'id': 'A', 'label': 'PostgreSQL', 'consequence': 'Migrazioni SQL'},
-              {'id': 'B', 'label': 'SQLite', 'consequence': 'Piu semplice'},
-            ],
-            'recommended': 'A',
-            'recommendationReason': 'Gia usato altrove',
-            'allowFreeText': true,
-          },
-          {
-            'id': 'q2',
-            'text': 'Serve la paginazione?',
-            'context': 'Liste lunghe',
-            'options': [
-              {'id': 'A', 'label': 'Si', 'consequence': 'Piu lavoro'},
-              {'id': 'B', 'label': 'No', 'consequence': 'Piu rapido'},
-            ],
-            'recommended': 'B',
-            'recommendationReason': 'Pochi elementi',
-            'allowFreeText': false,
-          },
+  'id': id,
+  'taskId': 't1',
+  'body': 'domande',
+  'createdAt': '2026-12-08T10:00:00.000Z',
+  'kind': 'ai_question',
+  'authorRole': 'agent',
+  'structured': {
+    'summary': 'Serve chiarire due punti',
+    'round': 1,
+    'questions': [
+      {
+        'id': 'q1',
+        'text': 'Quale database?',
+        'context': 'Il progetto non lo dice',
+        'options': [
+          {'id': 'A', 'label': 'PostgreSQL', 'consequence': 'Migrazioni SQL'},
+          {'id': 'B', 'label': 'SQLite', 'consequence': 'Piu semplice'},
         ],
+        'recommended': 'A',
+        'recommendationReason': 'Gia usato altrove',
+        'allowFreeText': true,
       },
-    };
+      {
+        'id': 'q2',
+        'text': 'Serve la paginazione?',
+        'context': 'Liste lunghe',
+        'options': [
+          {'id': 'A', 'label': 'Si', 'consequence': 'Piu lavoro'},
+          {'id': 'B', 'label': 'No', 'consequence': 'Piu rapido'},
+        ],
+        'recommended': 'B',
+        'recommendationReason': 'Pochi elementi',
+        'allowFreeText': false,
+      },
+    ],
+  },
+};

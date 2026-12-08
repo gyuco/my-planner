@@ -66,7 +66,9 @@ class Task {
       ],
       commentsCount: (json['commentsCount'] as num?)?.toInt(),
       attachmentsCount: (json['attachmentsCount'] as num?)?.toInt(),
-      ai: ai is Map ? TaskAi.fromJson(ai.cast<String, Object?>()) : const TaskAi(),
+      ai: ai is Map
+          ? TaskAi.fromJson(ai.cast<String, Object?>())
+          : const TaskAi(),
       createdAt: _date(json['createdAt']),
       updatedAt: _date(json['updatedAt']),
     );

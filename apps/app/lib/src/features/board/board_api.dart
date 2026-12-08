@@ -85,8 +85,11 @@ class BoardApi {
     final json = await _get('/projects/${_id(projectId)}/statuses') as List;
     return [
       for (final s in json.cast<Map>())
-        ProjectStatus(s['key'] as String, s['label'] as String,
-            builtIn: s['builtIn'] == true),
+        ProjectStatus(
+          s['key'] as String,
+          s['label'] as String,
+          builtIn: s['builtIn'] == true,
+        ),
     ];
   }
 
@@ -158,20 +161,27 @@ class BoardApi {
 
   /// Cambio di stato (`POST /tasks/:id/move`).
   Future<Task> moveTask(String taskId, String status) async => _taskFrom(
-    await _api.post('/tasks/${_id(taskId)}/move',
-        body: {'status': status}, token: _token()),
+    await _api.post(
+      '/tasks/${_id(taskId)}/move',
+      body: {'status': status},
+      token: _token(),
+    ),
   );
 
   /// Testing -> In progress con il messaggio per chi lavora il task.
   Future<Task> sendBack(String taskId, String message) async => _taskFrom(
-    await _api.post('/tasks/${_id(taskId)}/send-back',
-        body: {'message': message}, token: _token()),
+    await _api.post(
+      '/tasks/${_id(taskId)}/send-back',
+      body: {'message': message},
+      token: _token(),
+    ),
   );
 
   /// Configurazione della gestione AI (`PUT /tasks/:id/ai`).
   Future<Task> setTaskAi(String taskId, Map<String, Object?> body) async =>
-      _taskFrom(await _api.put('/tasks/${_id(taskId)}/ai',
-          body: body, token: _token()));
+      _taskFrom(
+        await _api.put('/tasks/${_id(taskId)}/ai', body: body, token: _token()),
+      );
 
   AiDispatchResult _dispatch(Object? json) {
     final m = json as Map;
@@ -183,13 +193,25 @@ class BoardApi {
   }
 
   /// "Avvia ora" (force, senza corpo) o "Avvia" di un passo manuale.
-  Future<AiDispatchResult> dispatchAi(String taskId, {bool force = true}) async =>
-      _dispatch(await _api.post('/tasks/${_id(taskId)}/ai/dispatch',
-          body: force ? null : {'force': false}, token: _token()));
+  Future<AiDispatchResult> dispatchAi(
+    String taskId, {
+    bool force = true,
+  }) async => _dispatch(
+    await _api.post(
+      '/tasks/${_id(taskId)}/ai/dispatch',
+      body: force ? null : {'force': false},
+      token: _token(),
+    ),
+  );
 
   Future<AiDispatchResult> retryAi(String taskId, String? note) async =>
-      _dispatch(await _api.post('/tasks/${_id(taskId)}/ai/retry',
-          body: {'note': note}, token: _token()));
+      _dispatch(
+        await _api.post(
+          '/tasks/${_id(taskId)}/ai/retry',
+          body: {'note': note},
+          token: _token(),
+        ),
+      );
 
   Future<Task> takeOverAi(String taskId) async => _taskFrom(
     await _api.post('/tasks/${_id(taskId)}/ai/take-over', token: _token()),
@@ -197,9 +219,13 @@ class BoardApi {
 
   /// Risposte alle domande del triage; lista vuota = rilancia l'analisi.
   Future<Task> answerAi(String taskId, List<AiAnswer> answers) async {
-    final json = await _api.post('/tasks/${_id(taskId)}/ai/answer',
-        body: {'answers': [for (final a in answers) a.toJson()]},
-        token: _token()) as Map;
+    final json = await _api.post(
+      '/tasks/${_id(taskId)}/ai/answer',
+      body: {
+        'answers': [for (final a in answers) a.toJson()],
+      },
+      token: _token(),
+    ) as Map;
     return _taskFrom(json['task']);
   }
 
@@ -212,14 +238,21 @@ class BoardApi {
   Future<bool> interactiveRoutineConfigured() async {
     final json = await _get('/settings/ai-routines') as List;
     return json.cast<Map>().any(
-        (r) => r['step'] == 'interactive' && r['configured'] == true);
+      (r) => r['step'] == 'interactive' && r['configured'] == true,
+    );
   }
 
   /// Avvia una sessione Claude interattiva sul task; restituisce l'URL.
   Future<String?> startClaudeSession(
-      String projectId, String message, String taskId) async {
-    final json = await _api.post('/projects/${_id(projectId)}/ai-routine/session',
-        body: {'message': message, 'taskId': taskId}, token: _token()) as Map;
+    String projectId,
+    String message,
+    String taskId,
+  ) async {
+    final json = await _api.post(
+      '/projects/${_id(projectId)}/ai-routine/session',
+      body: {'message': message, 'taskId': taskId},
+      token: _token(),
+    ) as Map;
     return json['sessionUrl'] as String?;
   }
 }

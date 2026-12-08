@@ -286,7 +286,10 @@ void main() {
       await tester.pumpAndSettle();
 
       // Markdown formattato, come nel web.
-      expect(find.textContaining('Testo della descrizione', findRichText: true), findsOneWidget);
+      expect(
+        find.textContaining('Testo della descrizione', findRichText: true),
+        findsOneWidget,
+      );
       expect(find.textContaining('**', findRichText: true), findsNothing);
       expect(find.text('Primo passo'), findsOneWidget);
       expect(find.text('#ui'), findsOneWidget);

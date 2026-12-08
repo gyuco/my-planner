@@ -120,7 +120,9 @@ class TaskAiController extends ChangeNotifier {
       error = null;
     }
     final waiting = a.enabled ? a.waiting : null;
-    final waitingKey = waiting == null ? null : '${waiting.commentId}:${waiting.round}';
+    final waitingKey = waiting == null
+        ? null
+        : '${waiting.commentId}:${waiting.round}';
     if (waitingKey != _waitingKey) {
       _waitingKey = waitingKey;
       questions = null;
@@ -128,7 +130,9 @@ class TaskAiController extends ChangeNotifier {
         try {
           final comments = await _api.comments(t.id);
           for (final c in comments) {
-            if (c['id'] == waiting.commentId) questions = AiQuestionSet.fromComment(c);
+            if (c['id'] == waiting.commentId) {
+              questions = AiQuestionSet.fromComment(c);
+            }
           }
         } on ApiException {
           questions = null;
@@ -151,23 +155,30 @@ class TaskAiController extends ChangeNotifier {
   bool get noteTooLong => note.trim().length > aiNoteMaxLength;
 
   /// Preset, 'custom' o 'project' (preset predefinito del progetto).
-  String get presetChoice => useProjectPreset ? 'project' : aiPresetOf(pipeline) ?? 'custom';
+  String get presetChoice =>
+      useProjectPreset ? 'project' : aiPresetOf(pipeline) ?? 'custom';
 
   String? get pending => task == null ? null : aiPendingStep(task!, _clock());
 
   bool get pendingManual => pending != null && ai.pipeline[pending] == 'manual';
 
-  String get pendingText =>
-      pending == null ? AiText.noPending : _fill(AiText.pending, {'step': aiStepLabel[pending]!});
+  String get pendingText => pending == null
+      ? AiText.noPending
+      : _fill(AiText.pending, {'step': aiStepLabel[pending]!});
 
-  String? get runningStep => task == null ? null : aiRunningStep(task!, _clock());
+  String? get runningStep =>
+      task == null ? null : aiRunningStep(task!, _clock());
 
   String? get runningText {
     final step = runningStep;
     final running = ai.running;
     if (step == null || running == null) return null;
-    final minutes = (_clock().difference(running.startedAt).inSeconds / 60).round();
-    return _fill(AiText.running, {'step': aiStepLabel[step]!, 'minutes': minutes < 1 ? 1 : minutes});
+    final elapsed = _clock().difference(running.startedAt).inSeconds;
+    final minutes = (elapsed / 60).round();
+    return _fill(AiText.running, {
+      'step': aiStepLabel[step]!,
+      'minutes': minutes < 1 ? 1 : minutes,
+    });
   }
 
   String? get rejectsText => ai.rejectCount > 0
@@ -184,7 +195,10 @@ class TaskAiController extends ChangeNotifier {
       final template = b.step != null
           ? _fill(AiText.blocked, {'step': aiStepLabel[b.step] ?? b.step!})
           : AiText.blockedUnknownStep;
-      return _fill(template, {'cause': aiBlockedCause[b.cause] ?? b.cause, 'reason': b.reason});
+      return _fill(template, {
+        'cause': aiBlockedCause[b.cause] ?? b.cause,
+        'reason': b.reason,
+      });
     }
     return _fill(AiText.failed, {'reason': f.reason});
   }
@@ -193,7 +207,9 @@ class TaskAiController extends ChangeNotifier {
 
   String? get waitingText {
     final w = waiting;
-    return w == null ? null : _fill(AiText.waiting, {'round': w.round, 'max': aiAskMaxRounds});
+    return w == null
+        ? null
+        : _fill(AiText.waiting, {'round': w.round, 'max': aiAskMaxRounds});
   }
 
   // --- Modulo ----------------------------------------------------------------
@@ -284,7 +300,10 @@ class TaskAiController extends ChangeNotifier {
       if (res.fired) {
         _onMessage(AiText.dispatched);
       } else {
-        _onMessage(_fill(AiText.notDispatched, {'reason': res.reason ?? '?'}), error: true);
+        _onMessage(
+          _fill(AiText.notDispatched, {'reason': res.reason ?? '?'}),
+          error: true,
+        );
       }
       await _setTask(await _api.task(taskId), changed: true);
     } on ApiException catch (e) {
@@ -306,7 +325,10 @@ class TaskAiController extends ChangeNotifier {
         _onMessage(AiText.retried);
         retryNote = '';
       } else {
-        _onMessage(_fill(AiText.notRetried, {'reason': res.reason ?? '?'}), error: true);
+        _onMessage(
+          _fill(AiText.notRetried, {'reason': res.reason ?? '?'}),
+          error: true,
+        );
       }
       await _setTask(await _api.task(taskId), changed: true);
     } on ApiException catch (e) {
@@ -336,9 +358,14 @@ class TaskAiController extends ChangeNotifier {
       _answer(answers, AiText.answersSent, AiText.answersError);
 
   /// Rilancia l'analisi senza risposte: valgono le consigliate.
-  Future<void> relaunch() => _answer(const [], AiText.relaunched, AiText.relaunchError);
+  Future<void> relaunch() =>
+      _answer(const [], AiText.relaunched, AiText.relaunchError);
 
-  Future<void> _answer(List<AiAnswer> answers, String ok, String fallback) async {
+  Future<void> _answer(
+    List<AiAnswer> answers,
+    String ok,
+    String fallback,
+  ) async {
     answering = true;
     error = null;
     notifyListeners();
@@ -357,5 +384,7 @@ class TaskAiController extends ChangeNotifier {
 
   /// Avvia una sessione Claude sul task; URL https://claude.ai/code/... o null.
   Future<String?> startSession(String projectId, String message) async =>
-      claudeSessionHref(await _api.startClaudeSession(projectId, message.trim(), taskId));
+      claudeSessionHref(
+        await _api.startClaudeSession(projectId, message.trim(), taskId),
+      );
 }

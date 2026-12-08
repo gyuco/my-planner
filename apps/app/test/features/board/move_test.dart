@@ -14,45 +14,49 @@ void main() {
   http.Response? moveReply;
 
   WorkspaceController make() => WorkspaceController(
-        api: BoardApi(
-          ApiClient(
-            baseUrl: 'http://x',
-            httpClient: MockClient((req) async {
-              requests.add(req);
-              final p = req.url.path;
-              if ((p.endsWith('/move') || p.endsWith('/send-back')) && moveReply != null) return moveReply!;
-              Object? body;
-              if (p == '/projects') {
-                body = [
-                  {'id': 'p1', 'name': 'Uno', 'archived': false}
-                ];
-              } else if (p.endsWith('/statuses')) {
-                body = [
-                  {'key': 'draft', 'label': 'draft', 'builtIn': true},
-                  {'key': 'todo', 'label': 'todo', 'builtIn': true},
-                  {'key': 'bloccante', 'label': 'Bloccante', 'builtIn': false},
-                ];
-              } else if (p == '/tasks/done') {
-                body = {'total': 0, 'tasks': []};
-              } else if (p.endsWith('/move') || p.endsWith('/send-back')) {
-                body = taskJson('t1');
-              } else {
-                body = boardJson({});
-              }
-              return http.Response(jsonEncode(body), 200);
-            }),
-          ),
-          token: () => 't',
-        ),
-        currentUserId: 'me',
-      );
+    api: BoardApi(
+      ApiClient(
+        baseUrl: 'http://x',
+        httpClient: MockClient((req) async {
+          requests.add(req);
+          final p = req.url.path;
+          if ((p.endsWith('/move') || p.endsWith('/send-back')) &&
+              moveReply != null) {
+            return moveReply!;
+          }
+          Object? body;
+          if (p == '/projects') {
+            body = [
+              {'id': 'p1', 'name': 'Uno', 'archived': false},
+            ];
+          } else if (p.endsWith('/statuses')) {
+            body = [
+              {'key': 'draft', 'label': 'draft', 'builtIn': true},
+              {'key': 'todo', 'label': 'todo', 'builtIn': true},
+              {'key': 'bloccante', 'label': 'Bloccante', 'builtIn': false},
+            ];
+          } else if (p == '/tasks/done') {
+            body = {'total': 0, 'tasks': []};
+          } else if (p.endsWith('/move') || p.endsWith('/send-back')) {
+            body = taskJson('t1');
+          } else {
+            body = boardJson({});
+          }
+          return http.Response(jsonEncode(body), 200);
+        }),
+      ),
+      token: () => 't',
+    ),
+    currentUserId: 'me',
+  );
 
   setUp(() {
     requests = [];
     moveReply = null;
   });
 
-  int boardLoads() => requests.where((r) => r.url.path.endsWith('/board')).length;
+  int boardLoads() =>
+      requests.where((r) => r.url.path.endsWith('/board')).length;
 
   test('Sposta in: POST move e ricarica la board', () async {
     final ws = make();
@@ -68,18 +72,23 @@ void main() {
     expect(boardLoads(), before + 1);
   });
 
-  test('spostamento rifiutato: messaggio del server, nessuna ricarica', () async {
-    final ws = make();
-    await ws.init();
-    final before = boardLoads();
-    moveReply = http.Response(
-        '{"error":{"code":"DEPENDENCY_BLOCKED","message":"Task bloccato da 1 task non completati: Setup DB"}}', 409);
+  test(
+    'spostamento rifiutato: messaggio del server, nessuna ricarica',
+    () async {
+      final ws = make();
+      await ws.init();
+      final before = boardLoads();
+      moveReply = http.Response(
+        '{"error":{"code":"DEPENDENCY_BLOCKED","message":"Task bloccato da 1 task non completati: Setup DB"}}',
+        409,
+      );
 
-    final error = await ws.moveTask('t1', 'in_progress');
+      final error = await ws.moveTask('t1', 'in_progress');
 
-    expect(error, 'Task bloccato da 1 task non completati: Setup DB');
-    expect(boardLoads(), before);
-  });
+      expect(error, 'Task bloccato da 1 task non completati: Setup DB');
+      expect(boardLoads(), before);
+    },
+  );
 
   test('Rimetti in corso con il messaggio', () async {
     final ws = make();
@@ -97,8 +106,14 @@ void main() {
     await ws.init();
     moveReply = http.Response('boom', 500);
 
-    expect(await ws.sendBack('t1', 'x'), 'Errore nel rimettere in corso il task');
-    expect(await ws.moveTask('t1', 'done'), 'Errore durante il cambio di stato');
+    expect(
+      await ws.sendBack('t1', 'x'),
+      'Errore nel rimettere in corso il task',
+    );
+    expect(
+      await ws.moveTask('t1', 'done'),
+      'Errore durante il cambio di stato',
+    );
   });
 
   test('stati del progetto per il cambio di stato nel dettaglio', () async {

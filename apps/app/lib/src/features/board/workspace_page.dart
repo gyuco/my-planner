@@ -1,13 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/models/board.dart';
 import '../../core/models/task.dart';
+import '../ai/task_ai_page.dart';
 import '../auth/auth_controller.dart';
 import 'board_api.dart';
 import 'board_view.dart';
 import 'done_tasks_page.dart';
 import 'filter_bar.dart';
 import 'project_list.dart';
+import 'send_back_dialog.dart';
+import 'task_card.dart';
 import 'task_detail_page.dart';
 import 'workspace_controller.dart';
 
@@ -56,8 +60,60 @@ class _WorkspacePageState extends State<WorkspacePage> {
           api: _boardApi,
           taskId: task.id,
           statusLabels: _ws.isAggregated ? const {} : _ws.statusLabels,
+          onChanged: _ws.reload,
+          onOpenAi: _openAi,
         ),
       ),
+    );
+  }
+
+  void _toast(String message, {bool error = false}) {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: error ? Theme.of(context).colorScheme.error : null,
+      ),
+    );
+  }
+
+  Future<void> _move(Task task, String status) async {
+    final error = await _ws.moveTask(task.id, status);
+    if (error != null && mounted) _toast(error, error: true);
+  }
+
+  Future<void> _sendBack(Task task) =>
+      showSendBackDialog(context, (message) => _ws.sendBack(task.id, message));
+
+  void _openAi(Task task) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TaskAiPage(
+          api: _boardApi,
+          taskId: task.id,
+          projectId: task.projectId,
+          onChanged: _ws.reload,
+        ),
+      ),
+    );
+  }
+
+  /// Azioni della card: "Sposta in…" verso le altre colonne, Fatto e
+  /// Rimetti in corso in Testing, gestione AI.
+  CardActions _actionsFor(Task task, String column, List<String> columns) {
+    final labels = _ws.isAggregated
+        ? const <String, String>{}
+        : _ws.statusLabels;
+    return CardActions(
+      moveTargets: [
+        for (final s in columns)
+          if (s != column) (s, statusLabel(s, labels)),
+      ],
+      onMove: (status) => _move(task, status),
+      onComplete: column == 'testing' ? () => _move(task, 'done') : null,
+      onSendBack: column == 'testing' ? () => _sendBack(task) : null,
+      onOpenAi: () => _openAi(task),
     );
   }
 
@@ -101,6 +157,7 @@ class _WorkspacePageState extends State<WorkspacePage> {
                           ws: _ws,
                           onOpenTask: _openTask,
                           onOpenDone: _openDone,
+                          actionsFor: _actionsFor,
                         ),
                       ),
                     ],

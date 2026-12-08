@@ -2,7 +2,11 @@
 /// di `apps/web/src/i18n/it.ts`.
 library;
 
-const aiStepLabel = {'triage': 'Triage', 'coder': 'Coder', 'reviewer': 'Reviewer'};
+const aiStepLabel = {
+  'triage': 'Triage',
+  'coder': 'Coder',
+  'reviewer': 'Reviewer',
+};
 
 const aiStepHint = {
   'triage': 'da Draft a TODO',
@@ -10,7 +14,10 @@ const aiStepHint = {
   'reviewer': 'da Testing a Done, o rimanda in TODO',
 };
 
-const aiSessionStepLabel = {...aiStepLabel, 'interactive': 'Sessione interattiva'};
+const aiSessionStepLabel = {
+  ...aiStepLabel,
+  'interactive': 'Sessione interattiva',
+};
 
 const aiBlockedCause = {
   'ai_fail': "l'agente non ha potuto completare il passo",
@@ -19,7 +26,11 @@ const aiBlockedCause = {
   'no_repo': 'progetto senza repository',
 };
 
-const aiNotifyLabel = {'end': 'Alla fine', 'each': 'A ogni cambio di stato', 'none': 'Mai'};
+const aiNotifyLabel = {
+  'end': 'Alla fine',
+  'each': 'A ogni cambio di stato',
+  'none': 'Mai',
+};
 
 const aiPresetLabel = {
   'full': 'Completo fino a Done',
@@ -32,7 +43,11 @@ const aiPresetLabel = {
   'project': 'Predefinito del progetto',
 };
 
-const aiModeLabel = {'auto': 'Automatico', 'manual': 'Manuale (Avvia)', 'off': 'Off (lo fa un umano)'};
+const aiModeLabel = {
+  'auto': 'Automatico',
+  'manual': 'Manuale (Avvia)',
+  'off': 'Off (lo fa un umano)',
+};
 
 const aiOutcomeLabel = {
   'open': 'aperta',
@@ -60,7 +75,8 @@ class AiText {
   static const needStep = 'Scegli almeno un passo';
   static const noteTooLong = 'La nota supera i {max} caratteri';
   static const noteLabel = "Note per l'agente";
-  static const notePlaceholder = 'Es. non toccare il modulo pagamenti; usa la libreria X; attenzione al caso Y';
+  static const notePlaceholder =
+      'Es. non toccare il modulo pagamenti; usa la libreria X; attenzione al caso Y';
   static const noteHint =
       "Commenti, raccomandazioni o vincoli: l'agente li legge prima di iniziare e li segue in tutti i passi.";
   static const disabled = 'Non gestito da AI.';
@@ -77,7 +93,8 @@ class AiText {
   static const waitingBadge = '❓ In attesa di risposta';
   static const waiting =
       "❓ Il triage aspetta le risposte alle sue domande (round {round} di {max}): rispondi dal modulo nei commenti, oppure rilancia l'analisi.";
-  static const manualPending = '{step} in modalità manuale: parte quando premi Avvia';
+  static const manualPending =
+      '{step} in modalità manuale: parte quando premi Avvia';
   static const start = 'Avvia {step}';
   static const dispatch = 'Avvia ora';
   static const dispatching = 'Avvio...';
@@ -87,12 +104,14 @@ class AiText {
   static const retry = 'Rilancia';
   static const retrying = 'Rilancio...';
   static const retryNoteLabel = 'Nota per il rilancio (facoltativa)';
-  static const retryNotePlaceholder = 'Es. il database di test si avvia con docker compose up db';
+  static const retryNotePlaceholder =
+      'Es. il database di test si avvia con docker compose up db';
   static const retried = 'Passo rilanciato';
   static const notRetried = 'Non rilanciato: {reason}';
   static const retryError = 'Impossibile rilanciare il passo';
   static const takeOver = 'Prendo io';
-  static const tookOver = "Il task e' tuo: il passo bloccato non e' piu' gestito dall'AI";
+  static const tookOver =
+      "Il task e' tuo: il passo bloccato non e' piu' gestito dall'AI";
   static const takeOverError = 'Impossibile prendere il task';
   static const relaunch = 'Rilancia analisi';
   static const relaunched = 'Analisi rilanciata';
@@ -116,21 +135,26 @@ class AiText {
   static const sending = 'Invio...';
   static const answersSent = 'Risposte inviate: il triage riparte';
   static const answersError = 'Impossibile inviare le risposte';
-  static const otherRequired = "Scrivi la risposta in \"Altro\" o scegli un'opzione";
-  static const questionsHint = 'Le domande senza risposta valgono come la consigliata.';
+  static const otherRequired =
+      "Scrivi la risposta in \"Altro\" o scegli un'opzione";
+  static const questionsHint =
+      'Le domande senza risposta valgono come la consigliata.';
 
   // claudeSession
   static const sessionForTask = 'Apri sessione Claude su questa task';
   static const sessionTitle = 'Sessione Claude';
   static const sessionLabel = 'Cosa deve fare Claude?';
-  static const sessionPlaceholder = 'es. Analizza il bug e proponi una soluzione';
+  static const sessionPlaceholder =
+      'es. Analizza il bug e proponi una soluzione';
   static const sessionHint =
       'La sessione parte con la routine globale Sessione interattiva; con Claude parli su claude.ai.';
   static const sessionSubmit = 'Avvia sessione';
   static const sessionStarted = 'Sessione avviata.';
   static const sessionOpenLink = 'Apri la sessione';
-  static const sessionNoUrl = "La sessione e' partita: la trovi su claude.ai/code.";
+  static const sessionNoUrl =
+      "La sessione e' partita: la trovi su claude.ai/code.";
   static const sessionError = 'Impossibile avviare la sessione';
-  static const sessionNotConfigured = 'La routine Sessione interattiva non è configurata.';
+  static const sessionNotConfigured =
+      'La routine Sessione interattiva non è configurata.';
   static const sessionConfigure = 'Configurala in Impostazioni > Routine AI';
 }

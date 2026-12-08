@@ -7,18 +7,24 @@ import '../../core/models/task.dart';
 import 'board_api.dart';
 import 'labels.dart';
 
-/// Dettaglio del task in sola lettura (`GET /tasks/:taskId`).
+/// Dettaglio del task (`GET /tasks/:taskId`): solo lettura, tranne lo stato.
 class TaskDetailPage extends StatefulWidget {
   const TaskDetailPage({
     super.key,
     required this.api,
     required this.taskId,
     this.statusLabels = const {},
+    this.onChanged,
+    this.onOpenAi,
   });
 
   final BoardApi api;
   final String taskId;
   final Map<String, String> statusLabels;
+
+  /// Il task e' cambiato (stato): la board va ricaricata.
+  final VoidCallback? onChanged;
+  final ValueChanged<Task>? onOpenAi;
 
   @override
   State<TaskDetailPage> createState() => _TaskDetailPageState();
@@ -26,6 +32,29 @@ class TaskDetailPage extends StatefulWidget {
 
 class _TaskDetailPageState extends State<TaskDetailPage> {
   late Future<Task> _task = widget.api.task(widget.taskId);
+  bool _moving = false;
+
+  Future<void> _move(String status) async {
+    setState(() => _moving = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await widget.api.moveTask(widget.taskId, status);
+      messenger.showSnackBar(const SnackBar(content: Text('Stato aggiornato')));
+      widget.onChanged?.call();
+      if (mounted) {
+        setState(() {
+          _task = widget.api.task(widget.taskId);
+        });
+      }
+    } on ApiException catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(e.message ?? 'Errore durante il cambio di stato'),
+        ),
+      );
+    }
+    if (mounted) setState(() => _moving = false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -57,22 +86,129 @@ class _TaskDetailPageState extends State<TaskDetailPage> {
           if (!snap.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
-          return _Detail(task: snap.data!, statusLabels: widget.statusLabels);
+          final task = snap.data!;
+          return _Detail(
+            task: task,
+            statusLabels: widget.statusLabels,
+            status: _StatusSelector(
+              key: ValueKey('${task.id}-${task.status}'),
+              api: widget.api,
+              task: task,
+              enabled: !_moving,
+              onSelected: _move,
+            ),
+            onOpenAi: widget.onOpenAi == null
+                ? null
+                : () => widget.onOpenAi!(task),
+          );
         },
       ),
     );
   }
 }
 
+/// Menu dello stato con gli stati del progetto (`GET /projects/:id/statuses`).
+class _StatusSelector extends StatefulWidget {
+  const _StatusSelector({
+    super.key,
+    required this.api,
+    required this.task,
+    required this.enabled,
+    required this.onSelected,
+  });
+
+  final BoardApi api;
+  final Task task;
+  final bool enabled;
+  final ValueChanged<String> onSelected;
+
+  @override
+  State<_StatusSelector> createState() => _StatusSelectorState();
+}
+
+class _StatusSelectorState extends State<_StatusSelector> {
+  List<ProjectStatus>? _statuses;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.api
+        .projectStatuses(widget.task.projectId)
+        .then(
+          (s) {
+            if (mounted) setState(() => _statuses = s);
+          },
+          onError: (_) {
+            // Senza stati del progetto: solo i base.
+            if (mounted) {
+              setState(
+                () => _statuses = [
+                  for (final s in baseStatuses)
+                    ProjectStatus(s, s, builtIn: true),
+                ],
+              );
+            }
+          },
+        );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final statuses = _statuses;
+    if (statuses == null) return const Text('…');
+    String label(ProjectStatus s) => s.builtIn ? statusLabel(s.key) : s.label;
+    final current = widget.task.status;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: DropdownButton<String>(
+        key: const Key('detail-status'),
+        value: current,
+        isDense: true,
+        onChanged: widget.enabled
+            ? (v) {
+                if (v != null && v != current) widget.onSelected(v);
+              }
+            : null,
+        items: [
+          for (final s in statuses)
+            DropdownMenuItem(value: s.key, child: Text(label(s))),
+          if (!statuses.any((s) => s.key == current))
+            DropdownMenuItem(value: current, child: Text(statusLabel(current))),
+        ],
+      ),
+    );
+  }
+}
+
 class _Detail extends StatelessWidget {
-  const _Detail({required this.task, required this.statusLabels});
+  const _Detail({
+    required this.task,
+    required this.statusLabels,
+    required this.status,
+    this.onOpenAi,
+  });
 
   final Task task;
   final Map<String, String> statusLabels;
+  final Widget status;
+  final VoidCallback? onOpenAi;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    Widget field(String label, Widget value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 130,
+            child: Text(label, style: theme.textTheme.labelMedium),
+          ),
+          Expanded(child: value),
+        ],
+      ),
+    );
     Widget row(String label, String value) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -96,7 +232,7 @@ class _Detail extends StatelessWidget {
           children: [
             SelectableText(task.title, style: theme.textTheme.headlineSmall),
             const SizedBox(height: 12),
-            row('Stato', statusLabel(task.status, statusLabels)),
+            field('Stato', status),
             row('Tipo', typeLabels[task.type] ?? task.type),
             row('Priorità', priorityLabels[task.priority] ?? task.priority),
             if (task.complexity != null)
@@ -110,7 +246,22 @@ class _Detail extends StatelessWidget {
                 'Bloccato da',
                 '${task.blockedByOpenCount} task non completati',
               ),
-            if (task.aiEnabled) row('Gestione AI', 'Attiva'),
+            if (onOpenAi != null)
+              field(
+                'Gestione AI',
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: onOpenAi,
+                    icon: const Icon(Icons.smart_toy_outlined, size: 18),
+                    label: Text(
+                      task.aiEnabled ? 'Attiva · Gestisci AI' : 'Gestisci AI',
+                    ),
+                  ),
+                ),
+              )
+            else if (task.aiEnabled)
+              row('Gestione AI', 'Attiva'),
             if (task.commentsCount != null)
               row('Commenti', '${task.commentsCount}'),
             if (task.attachmentsCount != null)

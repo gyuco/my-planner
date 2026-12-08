@@ -211,7 +211,10 @@ class WorkspaceController extends ChangeNotifier {
   Future<String?> sendBack(String taskId, String message) =>
       _mutate(() => _api.sendBack(taskId, message.trim()), sendBackError);
 
-  Future<String?> _mutate(Future<Object?> Function() call, String fallback) async {
+  Future<String?> _mutate(
+    Future<Object?> Function() call,
+    String fallback,
+  ) async {
     try {
       await call();
     } on ApiException catch (e) {

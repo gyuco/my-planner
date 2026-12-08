@@ -15,11 +15,16 @@ class BoardView extends StatefulWidget {
     required this.ws,
     required this.onOpenTask,
     required this.onOpenDone,
+    this.actionsFor,
   });
 
   final WorkspaceController ws;
   final ValueChanged<Task> onOpenTask;
   final VoidCallback onOpenDone;
+
+  /// Azioni della card nella colonna data (cambio di stato, AI).
+  final CardActions Function(Task task, String column, List<String> columns)?
+  actionsFor;
 
   @override
   State<BoardView> createState() => _BoardViewState();
@@ -90,6 +95,13 @@ class _BoardViewState extends State<BoardView> {
                         showProject: ws.isAggregated,
                         onOpenTask: widget.onOpenTask,
                         onOpenDone: widget.onOpenDone,
+                        actionsFor: widget.actionsFor == null
+                            ? null
+                            : (t) => widget.actionsFor!(
+                                t,
+                                status,
+                                board.statusKeys,
+                              ),
                       ),
                     );
                   },
@@ -113,8 +125,10 @@ class _Column extends StatelessWidget {
     required this.showProject,
     required this.onOpenTask,
     required this.onOpenDone,
+    this.actionsFor,
   });
 
+  final CardActions Function(Task task)? actionsFor;
   final String title;
   final List<Task> tasks;
   final bool isDone;
@@ -165,6 +179,7 @@ class _Column extends StatelessWidget {
                       task: t,
                       showProject: showProject,
                       onTap: () => onOpenTask(t),
+                      actions: actionsFor?.call(t) ?? const CardActions(),
                     ),
                 ],
               ),
