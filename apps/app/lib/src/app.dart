@@ -1,10 +1,25 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'features/auth/auth_controller.dart';
+import 'features/auth/login_page.dart';
 import 'features/home/home_page.dart';
 
-/// Radice dell'app: tema e pagina iniziale.
-class MyPlannerApp extends StatelessWidget {
-  const MyPlannerApp({super.key});
+/// Radice dell'app: tema e scelta tra login e home in base all'autenticazione.
+class MyPlannerApp extends StatefulWidget {
+  const MyPlannerApp({super.key, required this.auth});
+
+  final AuthController auth;
+
+  @override
+  State<MyPlannerApp> createState() => _MyPlannerAppState();
+}
+
+class _MyPlannerAppState extends State<MyPlannerApp> {
+  @override
+  void initState() {
+    super.initState();
+    widget.auth.restore();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +35,40 @@ class MyPlannerApp extends StatelessWidget {
           brightness: Brightness.dark,
         ),
       ),
-      home: const HomePage(),
+      home: ListenableBuilder(
+        listenable: widget.auth,
+        builder: (context, _) => switch (widget.auth.status) {
+          AuthStatus.checking => const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            ),
+          AuthStatus.unreachable => _UnreachablePage(auth: widget.auth),
+          AuthStatus.unauthenticated => LoginPage(auth: widget.auth),
+          AuthStatus.authenticated => HomePage(auth: widget.auth),
+        },
+      ),
+    );
+  }
+}
+
+class _UnreachablePage extends StatelessWidget {
+  const _UnreachablePage({required this.auth});
+
+  final AuthController auth;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(auth.error ?? AuthController.unreachableMessage),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: auth.restore, child: const Text('Riprova')),
+            TextButton(onPressed: auth.logout, child: const Text('Esci')),
+          ],
+        ),
+      ),
     );
   }
 }
