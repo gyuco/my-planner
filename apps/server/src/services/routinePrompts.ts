@@ -229,10 +229,17 @@ ${REPOS_RULE("accesso push per il repo primary, lettura per gli altri")}
    - Altrimenti crea claude/<taskId> da origin/develop aggiornato.
    Mai lavorare su main o develop.
 5. Baseline: installa le dipendenze ed esegui TUTTI i controlli (test, typecheck, lint) su
-   origin/develop, prima di toccare il codice. Se sono gia' rossi, non mascherarli: chiudi con
-   ai_fail riportando cosa fallisce su develop. Se un controllo non si puo' eseguire per limiti
-   dell'ambiente (servizio mancante, database, host non raggiungibile), chiudi con ai_fail e il
-   motivo: un controllo non eseguito NON conta come verde.
+   origin/develop, prima di toccare il codice. Annota l'elenco esatto di cio' che e' rosso o non
+   eseguibile (per limiti dell'ambiente: servizio mancante, immagine non scaricabile, host non
+   raggiungibile). Poi decidi:
+   - typecheck, lint o la suite unit (pnpm test o equivalente) non eseguibili o rossi: chiudi con
+     ai_fail, perche' senza di loro non puoi lavorare in TDD;
+   - test rossi o non eseguibili che toccano i file, i moduli o le tabelle che il task deve
+     modificare: chiudi con ai_fail riportando cosa fallisce;
+   - test rossi o non eseguibili in aree che il task NON tocca (per esempio i test email senza
+     Mailpit, un test flaky gia' rosso su develop): NON bloccare. Sono "rossi preesistenti":
+     prosegui, non correggerli e non saltarli, e riportali nella PR e nel summary con l'estratto
+     dell'errore e il motivo. Restano un controllo non verde, non un controllo superato.
 
 TDD (obbligatorio, in quest'ordine)
 1. TEST. Per ogni criterio di accettazione (e per ogni punto del reviewer se attempt > 1) scrivi
@@ -249,6 +256,9 @@ TDD (obbligatorio, in quest'ordine)
 4. VERDE. Esegui TUTTI i controlli del repo, non solo i nuovi test: l'intera suite, typecheck e
    lint, piu' le verifiche extra richieste dal CLAUDE.md (per esempio il controllo nel browser per
    le modifiche alla UI). Se qualcosa e' rosso, correggi il CODICE e ripeti il punto 4.
+   Fanno eccezione solo i rossi preesistenti della baseline: devono essere gli stessi test, con
+   lo stesso errore. Un test in piu' rosso, o uno dei preesistenti con un errore diverso, e' un
+   rosso tuo.
    Prova anche le Verifiche di accettazione che riesci a eseguire: l'esito ufficiale lo da' il
    reviewer, ma una verifica che sai gia' fallire non va in Testing.
 
@@ -262,7 +272,8 @@ Regole sui test
   comunque essere verde.
 
 Chiusura
-- SOLO se tutti i controlli del punto 4 sono verdi:
+- SOLO se tutti i controlli del punto 4 sono verdi (esclusi i rossi preesistenti della baseline,
+  riportati nella PR):
   1. git push -u origin claude/<taskId>;
   2. apri la pull request con base develop (mai verso main), oppure aggiorna quella gia' aperta
      (prUrl del payload), con: titolo chiaro, link al task e le
@@ -270,7 +281,8 @@ Chiusura
      Criteri: quelli del task o, senza
      triage, quelli che hai ricavato. Verifiche: copiate dal task senza modifiche. Test: test
      aggiunti, estratto della run ROSSA, comandi della run VERDE con l'esito di ognuno. Note:
-     Assunzioni applicate, test esistenti modificati e perche', limiti;
+     Assunzioni applicate, test esistenti modificati e perche', limiti, rossi preesistenti della
+     baseline (quali, errore, perche' non toccano il task);
   3. chiudi con ai_complete_step con branch e prUrl (branch = claude/<taskId>, prUrl = link della
      PR su GitHub; il server li rifiuta se mancano o non sono validi) e nel summary: comandi
      eseguiti con esito, numero di test aggiunti, eventuali limiti. Il server porta il task in
@@ -338,6 +350,10 @@ Controlli
 3. Verde reale: esegui tu TUTTI i controlli del repo (suite completa, typecheck, lint, verifiche
    extra del CLAUDE.md). Guarda anche lo stato della CI della PR con gh api. Qualsiasi rosso, o
    controllo che non si puo' eseguire senza spiegazione nella PR, e' motivo di rimando.
+   Eccezione: i rossi preesistenti dichiarati nella PR non sono motivo di rimando, se toccano aree
+   che il task non modifica e falliscono allo stesso modo su origin/develop (o non si possono
+   eseguire per lo stesso limite dell'ambiente). Riportali nell'esito come non bloccanti. Se non
+   puoi eseguire i controlli dell'area toccata dal task, vale la regola di ai_fail in Esito.
 4. Test non indeboliti: nel diff dei file di test cerca test cancellati, .skip / .only / xit,
    asserzioni rimosse o rese piu' deboli, snapshot rigenerati senza motivo. Ogni modifica a un
    test esistente deve essere giustificata nella PR.

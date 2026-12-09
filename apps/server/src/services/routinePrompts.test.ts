@@ -101,6 +101,15 @@ describe("prompt delle routine", () => {
     expect(p).toContain("add_repo");
   });
 
+  it("baseline: i rossi preesistenti fuori dall'area del task non bloccano coder e reviewer", () => {
+    const coder = ROUTINE_PROMPTS.coder;
+    expect(coder).toMatch(/aree che il task NON tocca[^]*NON bloccare/);
+    expect(coder).toMatch(/typecheck, lint o la suite unit[^]*ai_fail/);
+    expect(coder).toMatch(/stessi test, con\s+lo stesso errore/);
+    expect(coder).not.toContain("un controllo non eseguito NON conta come verde");
+    expect(ROUTINE_PROMPTS.reviewer).toMatch(/rossi preesistenti dichiarati nella PR non sono motivo di rimando/);
+  });
+
   it("reviewer: branch e PR dal payload o da get_task, base develop verificata", () => {
     const p = ROUTINE_PROMPTS.reviewer;
     expect(p).toContain("agente REVIEWER di My Planner");
