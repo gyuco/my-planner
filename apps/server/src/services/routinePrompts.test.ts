@@ -156,4 +156,55 @@ describe("prompt del triage: modalita' dei passi (lotto C + D)", () => {
     expect(p).toContain("pipeline");
     expect(p).toMatch(/pipeline\.coder e' "off"[^]*completa/);
   });
+
 });
+describe("verifiche di accettazione (UI e API)", () => {
+  it("triage: le scrive prima del coder, con id, tipo e risultato osservabile, e le copia nel riepilogo", () => {
+    const p = ROUTINE_PROMPTS.triage;
+    expect(p).toContain("Verifiche di accettazione");
+    expect(p).toMatch(/V1, V2/);
+    expect(p).toMatch(/\[UI\]/);
+    expect(p).toMatch(/\[API\]/);
+    expect(p).toMatch(/risultato atteso osservabile/);
+    expect(p).toMatch(/larghezz/);
+    // Copia immutabile nel commento di chiusura: fa fede anche se la descrizione cambia.
+    expect(p).toMatch(/ai_complete_step[^]*copia integrale della sezione Verifiche di accettazione/);
+    // Anche con coder o reviewer umani la sezione va scritta.
+    expect(p).toMatch(/pipeline\.coder e' "off"[^]*Verifiche di accettazione/);
+  });
+
+  it("coder: non le modifica, le riporta nella PR; senza triage le scrive prima di test e codice", () => {
+    const p = ROUTINE_PROMPTS.coder;
+    expect(p).toContain("Verifiche di accettazione");
+    expect(p).toMatch(/non modificare[^.]*Verifiche di accettazione/i);
+    expect(p).toMatch(/irrealizzabil[^]*ai_fail/);
+    expect(p).toMatch(/ricavate dal coder/);
+    expect(p).toMatch(/update_task[^]*prima di scrivere test e codice/);
+    // Nella PR, sezione con le verifiche.
+    expect(p).toMatch(/sezioni Cosa cambia, Criteri di accettazione, Verifiche di accettazione/);
+  });
+
+  it("reviewer: le esegue sull'app avviata, con evidenze, e decide in base all'esito", () => {
+    const p = ROUTINE_PROMPTS.reviewer;
+    expect(p).toContain("Verifiche di accettazione");
+    // Fonte: la copia del triage nel commento ai_complete, non la descrizione attuale.
+    expect(p).toMatch(/commento ai_complete del triage/);
+    expect(p).toMatch(/avvia l'app/i);
+    expect(p).toMatch(/Playwright/);
+    expect(p).toMatch(/screenshot/);
+    expect(p).toContain("attach_file");
+    expect(p).toMatch(/stato HTTP/);
+    // Esito per voce.
+    expect(p).toMatch(/V# \| esito \| evidenza/);
+    // Una verifica fallita rimanda al coder; una non eseguibile blocca.
+    expect(p).toMatch(/verifica fallita[^.]*ai_reject/i);
+    expect(p).toMatch(/non eseguibile[^.]*ai_fail/i);
+    // Il reviewer non riscrive le verifiche.
+    expect(p).toMatch(/non (modificare|cambiare)[^.]*verifiche/i);
+  });
+
+  it("la sessione interattiva non ne parla (non lavora i passi)", () => {
+    expect(ROUTINE_PROMPTS.interactive).not.toContain("Verifiche di accettazione");
+  });
+});
+
