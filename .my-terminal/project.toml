@@ -1,0 +1,27 @@
+# My-Terminal project. Shared with the team: commit this file.
+# Personal overrides go in project.local.toml (git-ignored).
+
+[project]
+name = "my-planner"
+# color = "#7aa2f7"
+# env_files = [".env"]          # loaded only after you trust the project
+# default_layout = "dev"
+
+[env]
+# NODE_ENV = "development"
+
+[tasks]
+# test = "pnpm test"
+
+# A project can contain subprojects (one level only):
+# [[subprojects]]
+# id = "web"
+# name = "Web app"
+# root = "apps/web"
+# tasks = { dev = "pnpm dev" }
+
+# [layouts.dev]
+# root = { split = "horizontal", children = [
+#   { panel = "terminal", subproject = "web", run_task = "dev" },
+#   { panel = "terminal" },
+# ] }
