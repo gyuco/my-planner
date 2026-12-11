@@ -20,6 +20,7 @@ export const ACTIVITY_KEYS: Record<TaskEventType, ActivityKey> = {
   "ai.step_started": "aiStarted",
   "ai.failed": "aiFailed",
   "ai.asked": "aiAsked",
+  "ai.completed": "aiCompleted",
 };
 
 /** Sostituisce i segnaposto `{nome}` nei messaggi i18n. */

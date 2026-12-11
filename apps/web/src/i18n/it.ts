@@ -811,6 +811,8 @@ export const it: Dictionary = {
     commented: '{actor} ha commentato "{title}"',
     aiFailed: "Gestione AI fermata su \"{title}\"",
     aiAsked: "Il triage di \"{title}\" ha domande per te",
+    aiCompleted: 'Lavoro AI completato su "{title}"',
+    openPr: "Apri la pull request",
     close: "Chiudi notifiche",
   },
   activity: {
@@ -851,6 +853,7 @@ export const it: Dictionary = {
       aiStarted: "AI: passo avviato",
       aiFailed: "AI: percorso fermato",
       aiAsked: "AI: domande del triage",
+      aiCompleted: "AI: percorso completato",
     },
     messages: {
       created: '{actor} ha creato "{title}"',
@@ -867,6 +870,7 @@ export const it: Dictionary = {
       aiStarted: "{actor} ha preso in carico \"{title}\" ({step})",
       aiFailed: "Gestione AI fermata su \"{title}\" ({step})",
       aiAsked: "Il triage di \"{title}\" ha fatto delle domande",
+      aiCompleted: 'Lavoro AI completato su "{title}"',
     },
     fields: {
       type: "Tipo",

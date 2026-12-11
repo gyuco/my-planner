@@ -295,16 +295,23 @@ export function renderEventPush(input: RecordTaskEventInput, ctx: EventContext, 
 }
 
 /** Testo della notifica per l'admin che segue la gestione AI del task. */
-export function renderAiPush(input: RecordTaskEventInput, ctx: EventContext, locale: PushLocale, isEnd: boolean): PushMessage {
+export function renderAiPush(
+  input: RecordTaskEventInput,
+  ctx: EventContext,
+  locale: PushLocale,
+  isEnd: boolean,
+  prUrl: string | null = null,
+): PushMessage {
   const t = TEXT[locale];
   const title = input.data.title || "(task)";
   const to = statusText(input.data.to, ctx, locale);
   return {
     title: isEnd ? t.aiEndTitle(ctx.projectName) : t.aiEachTitle(ctx.projectName),
     body: isEnd
-      ? t.aiEnd(title, to)
+      ? t.aiEnd(title, to) + (prUrl ? `\n${prUrl}` : "")
       : t.moved(actorText(input, ctx, locale), title, statusText(input.data.from, ctx, locale), to),
-    url: taskPath(input.projectId, input.taskId),
+    // Fine percorso con PR: il click apre la pull request.
+    url: isEnd && prUrl ? prUrl : taskPath(input.projectId, input.taskId),
     tag: `task-${input.taskId ?? input.projectId}`,
   };
 }
@@ -325,18 +332,22 @@ export async function deliverTaskEventPush(input: RecordTaskEventInput): Promise
   const project = await prisma.project.findUnique({ where: { id: input.projectId }, select: { name: true, archived: true } });
   if (!project || project.archived) return;
 
+  // `ai.completed` arriva a chi segue l'AI, che ha gia' la push di fine
+  // percorso (cambio di stato qui sotto, con il link alla PR): niente doppioni.
+  if (input.type === "ai.completed") return;
+
   const actorId = input.actor.type === "user" ? input.actor.id : null;
 
   // Admin che segue la gestione AI del task: solo sui cambi di stato.
-  let aiWatcher: { id: string; isEnd: boolean } | null = null;
+  let aiWatcher: { id: string; isEnd: boolean; prUrl: string | null } | null = null;
   if (input.type === "task.status_changed" && input.taskId) {
     const task = await prisma.task.findUnique({
       where: { id: input.taskId },
-      select: { aiEnabled: true, aiSteps: true, aiNotify: true, aiWatcherId: true },
+      select: { aiEnabled: true, aiSteps: true, aiNotify: true, aiWatcherId: true, aiPrUrl: true },
     });
     if (task?.aiEnabled && task.aiWatcherId && task.aiWatcherId !== actorId && task.aiNotify !== "none") {
       const isEnd = input.data.to === aiFinalStatus(normalizeAiSteps(task.aiSteps.split(",")));
-      if (task.aiNotify === "each" || isEnd) aiWatcher = { id: task.aiWatcherId, isEnd };
+      if (task.aiNotify === "each" || isEnd) aiWatcher = { id: task.aiWatcherId, isEnd, prUrl: task.aiPrUrl ?? null };
     }
   }
 
@@ -356,8 +367,8 @@ export async function deliverTaskEventPush(input: RecordTaskEventInput): Promise
 
   // Una sola push per utente: chi segue l'AI riceve la versione AI anche se e' l'assegnatario.
   if (aiWatcher && allowed.has(aiWatcher.id)) {
-    const isEnd = aiWatcher.isEnd;
-    await pushToUsers([aiWatcher.id], (locale) => renderAiPush(input, ctx, locale, isEnd));
+    const { isEnd, prUrl } = aiWatcher;
+    await pushToUsers([aiWatcher.id], (locale) => renderAiPush(input, ctx, locale, isEnd, prUrl));
   }
   if (input.recipientId && allowed.has(input.recipientId) && input.recipientId !== aiWatcher?.id) {
     await pushToUsers([input.recipientId], (locale) => renderEventPush(input, ctx, locale));

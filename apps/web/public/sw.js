@@ -39,6 +39,8 @@ self.addEventListener("notificationclick", (event) => {
   const target = new URL(event.notification.data?.url || "/", self.location.origin).href;
   event.waitUntil(
     (async () => {
+      // Link esterno (es. pull request GitHub): nuova finestra, l'app resta dov'e'.
+      if (new URL(target).origin !== self.location.origin) return self.clients.openWindow(target);
       const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       // Riusa una finestra dell'app gia' aperta, altrimenti ne apre una nuova.
       for (const client of windows) {

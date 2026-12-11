@@ -809,6 +809,8 @@ export const en = {
     commented: '{actor} commented on "{title}"',
     aiFailed: "AI handling stopped on \"{title}\"",
     aiAsked: "The triage of \"{title}\" has questions for you",
+    aiCompleted: 'AI work completed on "{title}"',
+    openPr: "Open the pull request",
     close: "Close notifications",
   },
   activity: {
@@ -849,6 +851,7 @@ export const en = {
       aiStarted: "AI: step started",
       aiFailed: "AI: stopped",
       aiAsked: "AI: triage questions",
+      aiCompleted: "AI: path completed",
     },
     messages: {
       created: '{actor} created "{title}"',
@@ -865,6 +868,7 @@ export const en = {
       aiStarted: "{actor} took \"{title}\" ({step})",
       aiFailed: "AI handling stopped on \"{title}\" ({step})",
       aiAsked: "The triage of \"{title}\" asked questions",
+      aiCompleted: 'AI work completed on "{title}"',
     },
     fields: {
       type: "Type",

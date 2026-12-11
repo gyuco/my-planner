@@ -61,6 +61,8 @@ export interface TaskEventData {
   assigneeName?: string | null;
   /** Passo AI (`ai.*`). */
   aiStep?: AiStep;
+  /** Pull request del lavoro AI (`ai.completed`). */
+  prUrl?: string | null;
 }
 
 export interface RecordTaskEventInput {
@@ -169,6 +171,7 @@ export function serializeEvent(row: any): NotificationItem {
     to: data.to ?? null,
     excerpt: data.excerpt ?? null,
     aiStep: data.aiStep ?? null,
+    prUrl: data.prUrl ?? null,
     createdAt: new Date(row.createdAt).toISOString(),
   };
 }

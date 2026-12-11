@@ -3,7 +3,8 @@ import type { UserAccount } from "@my-planner/core";
 import { prisma } from "../lib/prisma.js";
 import { setBackgroundRunner, setSmtpSocketFactory } from "../lib/email/provider.js";
 import { setSecretKeyProvider } from "../lib/secretBox.js";
-import { addComment, createProject, createTask, moveTask, updateTask } from "./taskService.js";
+import { addComment, createProject, createTask, moveTask, setTaskAi, updateTask } from "./taskService.js";
+import { completeAiStep } from "./aiService.js";
 import { createUser } from "./userService.js";
 import {
   getActiveEmailConfig,
@@ -232,6 +233,31 @@ describe("emailNotificationService", () => {
     expect(body).toContain("&lt;script&gt;x&lt;/script&gt; ciao");
     // La parte text/plain resta testuale, solo l'HTML va escapato.
     expect(body).not.toMatch(/<blockquote[^>]*><script>/);
+  });
+
+  it("fine percorso AI: email a chi segue l'AI con il link alla pull request", async () => {
+    const smtp = createFakeSmtp();
+    setSmtpSocketFactory(smtp.factory);
+    await updateEmailSettings(smtpInput);
+    const admin = await createTestUser("watcher@test.it");
+    const project = await createProject("Progetto");
+    const task = await createTask(project.id, { title: "Task AI" });
+    await setTaskAi(task.id, { enabled: true, steps: ["coder"], notify: "end" }, admin.id);
+    await moveTask(task.id, "todo");
+    await flush();
+    background = [];
+
+    const prUrl = "https://github.com/gyuco/progetto/pull/3";
+    await completeAiStep(task.id, "PR aperta", { type: "mcp" }, { branch: `claude/${task.id}`, prUrl });
+    await flush();
+
+    const sent = smtp.sessions.flatMap((s) => s.messages).filter((m) => decodeMimeBodies(m.data).includes("Lavoro AI completato"));
+    expect(sent).toHaveLength(1);
+    expect(sent[0].to).toEqual(["watcher@test.it"]);
+    const body = decodeMimeBodies(sent[0].data);
+    expect(body).toContain(`Pull request: ${prUrl}`);
+    expect(body).toContain(`<a href="${prUrl}">`);
+    expect(body).toContain("segui la gestione AI");
   });
 
   it("un SMTP irraggiungibile non fa fallire la mutazione né la notifica", async () => {

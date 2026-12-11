@@ -16,6 +16,7 @@ import {
   updateProject,
 } from "./taskService.js";
 import { createUser } from "./userService.js";
+import { serializeEvent } from "./notificationService.js";
 import { completeAiStep, failAiStep, listAiQueue, rejectAiStep, startAiStep } from "./aiService.js";
 import { createGlobalMcpServer, createProjectMcpServer } from "../mcp/server.js";
 
@@ -116,6 +117,29 @@ describe("passi AI", () => {
     ]);
     const started_ = await prisma.taskEvent.count({ where: { taskId: task.id, type: "ai.step_started" } });
     expect(started_).toBe(1);
+  });
+
+  it("fine percorso: evento ai.completed con la PR per chi segue l'AI, solo all'ultimo passo", async () => {
+    const { admin, task } = await setup(["coder", "reviewer"]);
+    await moveTask(task.id, "todo");
+    const prUrl = "https://github.com/gyuco/clinica/pull/7";
+
+    await completeAiStep(task.id, "PR aperta", MCP, { branch: `claude/${task.id}`, prUrl });
+    expect(await prisma.taskEvent.count({ where: { taskId: task.id, type: "ai.completed" } })).toBe(0);
+
+    await completeAiStep(task.id, "Approvata e mergiata", MCP);
+    const events = await prisma.taskEvent.findMany({ where: { taskId: task.id, type: "ai.completed" } });
+    expect(events).toHaveLength(1);
+    expect(events[0].recipientId).toBe(admin.id);
+    expect(serializeEvent(events[0])).toMatchObject({ type: "ai.completed", prUrl, aiStep: "reviewer", taskTitle: "Login rotto" });
+  });
+
+  it("fine percorso con avvisi 'mai': nessun destinatario", async () => {
+    const { task } = await setup(["coder"], "none");
+    await moveTask(task.id, "todo");
+    await completeAiStep(task.id, "PR", MCP, { branch: `claude/${task.id}`, prUrl: "https://github.com/gyuco/clinica/pull/8" });
+    const ev = await prisma.taskEvent.findFirstOrThrow({ where: { taskId: task.id, type: "ai.completed" } });
+    expect(ev.recipientId).toBeNull();
   });
 
   it("se il task e' stato spostato a mano, completare il vecchio passo e' un conflitto", async () => {
