@@ -4014,6 +4014,15 @@ body.dnd-dragging * {
   white-space: pre-wrap;
 }
 .notifications-dot-ai-failed { background: var(--danger); }
+.notifications-dot-ai-completed { background: var(--success); }
+
+.notifications-pr-link {
+  display: inline-block;
+  margin: 0 0 0.35rem 1.6rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--success);
+}
 .repo-label { display: block; margin-top: 0.75rem; }
 
 /* Impostazioni > Routine AI: routine globali di Claude Code */

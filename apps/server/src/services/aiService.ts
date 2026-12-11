@@ -356,6 +356,23 @@ export async function completeAiStep(taskId: string, summary: string, actor: Act
   });
   await closeOpenAiSession(taskId, "completed");
   await moveTask(taskId, AI_STEP_TARGET[step], undefined, actor);
+  if (stepsOf(task).at(-1) === step) {
+    // Ultimo passo del percorso: avvisa chi segue l'AI con il link alla PR.
+    await emitEvent({
+      projectId: task.projectId,
+      taskId,
+      type: "ai.completed",
+      actor,
+      recipientId: watcherRecipient(task, actor),
+      data: {
+        title: task.title,
+        parentId: task.parentId,
+        aiStep: step,
+        prUrl: work.aiPrUrl ?? task.aiPrUrl ?? null,
+        excerpt: text.slice(0, 300),
+      },
+    });
+  }
   return getTask(taskId);
 }
 

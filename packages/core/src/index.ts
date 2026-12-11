@@ -825,6 +825,7 @@ export const TASK_EVENT_TYPES = [
   "ai.step_started",
   "ai.failed",
   "ai.asked",
+  "ai.completed",
 ] as const;
 
 export type TaskEventType = (typeof TASK_EVENT_TYPES)[number];
@@ -840,6 +841,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "comment.created",
   "ai.failed",
   "ai.asked",
+  "ai.completed",
 ] as const satisfies readonly TaskEventType[];
 
 /** Campi del task tracciati da un evento `task.updated`. */
@@ -887,6 +889,8 @@ export interface NotificationItem {
   excerpt: string | null;
   /** Passo AI coinvolto (`ai.*`). */
   aiStep?: AiStep | null;
+  /** Pull request del lavoro AI (`ai.completed`), se il coder l'ha aperta. */
+  prUrl?: string | null;
   createdAt: string;
 }
 

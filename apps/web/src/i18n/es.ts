@@ -812,6 +812,8 @@ export const es: Dictionary = {
     commented: '{actor} ha comentado en "{title}"',
     aiFailed: "Gestión IA detenida en \"{title}\"",
     aiAsked: "El triage de \"{title}\" tiene preguntas para ti",
+    aiCompleted: 'Trabajo IA completado en "{title}"',
+    openPr: "Abrir la pull request",
     close: "Cerrar notificaciones",
   },
   activity: {
@@ -852,6 +854,7 @@ export const es: Dictionary = {
       aiStarted: "IA: paso iniciado",
       aiFailed: "IA: detenida",
       aiAsked: "IA: preguntas del triage",
+      aiCompleted: "IA: recorrido completado",
     },
     messages: {
       created: '{actor} ha creado "{title}"',
@@ -868,6 +871,7 @@ export const es: Dictionary = {
       aiStarted: "{actor} tomó \"{title}\" ({step})",
       aiFailed: "Gestión IA detenida en \"{title}\" ({step})",
       aiAsked: "El triage de \"{title}\" hizo preguntas",
+      aiCompleted: 'Trabajo IA completado en "{title}"',
     },
     fields: {
       type: "Tipo",

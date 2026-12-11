@@ -5,6 +5,7 @@ import { setBackgroundRunner } from "../lib/email/provider.js";
 import { base64UrlEncode } from "../lib/webpush.js";
 import { createProject, createTask, moveTask, setTaskAi, updateTask, archiveProject } from "./taskService.js";
 import { createUser } from "./userService.js";
+import { completeAiStep } from "./aiService.js";
 import { aiFinalStatus, getVapidKeys, listDevices, removeDevice, sendTestPush, subscribeDevice } from "./pushService.js";
 
 /**
@@ -196,6 +197,24 @@ describe("pushService — regole di invio", () => {
     expect(aiFinalStatus(["triage"])).toBe("todo");
     expect(aiFinalStatus(["triage", "coder"])).toBe("testing");
     expect(aiFinalStatus([])).toBeNull();
+  });
+
+  it("AI 'alla fine' con PR: una sola push che apre la pull request", async () => {
+    const { admin, task } = await setup();
+    await setTaskAi(task.id, { enabled: true, steps: ["coder", "reviewer"], notify: "end" }, admin.id);
+    await moveTask(task.id, "todo");
+    await registerDevice(admin.id);
+    const adminEndpoints = [...devices.keys()];
+    await flush();
+    pushes = [];
+
+    const prUrl = "https://github.com/gyuco/clinica/pull/9";
+    await completeAiStep(task.id, "PR aperta", { type: "mcp" }, { branch: `claude/${task.id}`, prUrl });
+    await completeAiStep(task.id, "Approvata", { type: "mcp" });
+    await flush();
+    expect(pushesFor(adminEndpoints)).toEqual([
+      { title: "AI completata · Clinica", body: `«Login rotto» è ora in Done\n${prUrl}`, url: prUrl, tag: `task-${task.id}` },
+    ]);
   });
 
   it("chi segue l'AI ed e' anche assegnatario riceve una sola push; 'mai' non invia nulla all'admin", async () => {

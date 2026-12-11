@@ -165,6 +165,7 @@ export function NotificationsBell({ onOpenTask }: NotificationsBellProps) {
     if (item.type === "task.assigned") return fill(t.notifications.assigned, vars);
     if (item.type === "ai.failed") return fill(t.notifications.aiFailed, vars);
     if (item.type === "ai.asked") return fill(t.notifications.aiAsked, vars);
+    if (item.type === "ai.completed") return fill(t.notifications.aiCompleted, vars);
     return fill(t.notifications.commented, vars);
   }
 
@@ -172,6 +173,7 @@ export function NotificationsBell({ onOpenTask }: NotificationsBellProps) {
     if (item.type === "task.created" || item.type === "task.assigned") return "notifications-dot-created";
     if (item.type === "task.status_changed") return "notifications-dot-status";
     if (item.type === "ai.failed") return "notifications-dot-ai-failed";
+    if (item.type === "ai.completed") return "notifications-dot-ai-completed";
     return "notifications-dot-comment";
   }
 
@@ -225,6 +227,16 @@ export function NotificationsBell({ onOpenTask }: NotificationsBellProps) {
                       </span>
                     </span>
                   </button>
+                  {item.type === "ai.completed" && item.prUrl && (
+                    <a
+                      className="notifications-pr-link"
+                      href={item.prUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {t.notifications.openPr}
+                    </a>
+                  )}
                 </li>
               ))}
             </ul>

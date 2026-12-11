@@ -96,6 +96,9 @@ export function renderTaskEventEmail(
     case "ai.asked":
       summary = `Il triage di "${title}" ha domande per te`;
       break;
+    case "ai.completed":
+      summary = input.data.prUrl ? `Lavoro AI completato su "${title}": PR pronta` : `Lavoro AI completato su "${title}"`;
+      break;
     default:
       summary = `${ctx.actorName} ha aggiornato "${title}"`;
   }
@@ -107,12 +110,17 @@ export function renderTaskEventEmail(
       ? buildTaskUrl(ctx.appUrl, input.projectId, input.taskId)
       : ctx.appUrl
     : null;
+  const prUrl = input.type === "ai.completed" ? input.data.prUrl?.trim() || null : null;
   const excerpt = input.data.excerpt?.trim() || null;
-  const footer = "Ricevi questa email perché sei l'assegnatario del task su my-planner.";
+  // Gli eventi ai.* vanno all'admin che segue la gestione AI, non all'assegnatario.
+  const footer = input.type.startsWith("ai.")
+    ? "Ricevi questa email perché segui la gestione AI del task su my-planner."
+    : "Ricevi questa email perché sei l'assegnatario del task su my-planner.";
 
   const text = [
     summary,
     `Progetto: ${ctx.projectName}`,
+    ...(prUrl ? ["", `Pull request: ${prUrl}`] : []),
     ...(excerpt ? ["", excerpt] : []),
     ...(link ? ["", `${input.taskId ? "Apri il task" : "Apri my-planner"}: ${link}`] : []),
     "",
@@ -123,6 +131,7 @@ export function renderTaskEventEmail(
   const html = [
     `<p>${escapeHtml(summary)}</p>`,
     `<p style="color:#666">Progetto: <strong>${escapeHtml(ctx.projectName)}</strong></p>`,
+    prUrl ? `<p>Pull request: <a href="${escapeHtml(prUrl)}">${escapeHtml(prUrl)}</a></p>` : "",
     excerpt
       ? `<blockquote style="margin:0;padding:8px 12px;border-left:3px solid #ccc;color:#333;white-space:pre-wrap">${escapeHtml(excerpt)}</blockquote>`
       : "",
